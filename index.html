@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#86cfe5" />
+    <meta name="description" content="Little Summer — a tiny, sun-soaked 3D world with five secrets to find." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Little Summer</title>
+  </head>
+  <body>
+    <main id="app">
+      <canvas id="world" tabindex="0" aria-label="Little Summer interactive 3D world. Use WASD or arrow keys to walk, E to interact, and H for photo mode."></canvas>
+
+      <div id="loading" class="loading" role="status" aria-live="polite">
+        <div class="loading__content">
+          <p class="eyebrow">A SMALL PLACE TO GET LOST</p>
+          <h1>Little<br />Summer</h1>
+          <div class="loading__track"><span id="loading-bar"></span></div>
+          <p id="loading-label">Gathering the sunshine…</p>
+        </div>
+      </div>
+
+      <header class="brand hud" aria-label="Game title">
+        <span class="brand__sun" aria-hidden="true"></span>
+        <div>
+          <h2>Little Summer</h2>
+          <p>Take the long way home.</p>
+        </div>
+      </header>
+
+      <nav class="top-actions hud" aria-label="Game controls">
+        <button id="sound-toggle" class="icon-button" type="button" aria-label="Turn sound on" aria-pressed="false" title="Sound (M)">
+          <svg class="icon icon-sound-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Zm12.5.5 5 5m0-5-5 5" /></svg>
+          <svg class="icon icon-sound-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Zm12-1.5a6 6 0 0 1 0 9m2.5-11.5a9.5 9.5 0 0 1 0 13" /></svg>
+        </button>
+        <button id="photo-toggle" class="icon-button" type="button" aria-label="Enter photo mode" title="Photo mode (H)">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h4l1.5-2h5L16 7h4v12H4V7Z" /><circle cx="12" cy="13" r="3.5" /></svg>
+        </button>
+        <button id="info-open" class="icon-button" type="button" aria-label="About and controls" title="About & controls">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v6m0-10v.2" /></svg>
+        </button>
+        <button id="journal-open" class="secret-counter" type="button" aria-label="Open secret journal" title="Your discoveries">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9L12 3Z" /></svg>
+          <span><strong id="secret-count">0</strong><i>/</i>5</span>
+        </button>
+      </nav>
+
+      <section class="controls-hint hud" aria-label="Movement instructions">
+        <div class="key-cluster" aria-hidden="true">
+          <span class="key key--w">W</span><span class="key">A</span><span class="key">S</span><span class="key">D</span>
+        </div>
+        <p><strong>Wander around</strong><span>Drag to look · Scroll to zoom · Shift to run</span></p>
+      </section>
+
+      <button id="interact" class="interact hud" type="button" hidden>
+        <span class="interact__key">E</span>
+        <span><small>SOMETHING CATCHES YOUR EYE</small><strong>Take a closer look</strong></span>
+      </button>
+
+      <div id="toast" class="discovery hud" role="status" aria-live="polite" hidden>
+        <span id="toast-number" class="discovery__number">01</span>
+        <div><small>SECRET DISCOVERED</small><h3 id="toast-title"></h3><p id="toast-copy"></p></div>
+      </div>
+
+      <div id="joystick" class="joystick hud" aria-label="Movement joystick">
+        <span class="joystick__ring"></span><span id="joystick-knob" class="joystick__knob"></span>
+      </div>
+      <button id="mobile-run" class="mobile-run hud" type="button" aria-label="Hold to run">RUN</button>
+      <p class="touch-look hud">Drag the right side to look around</p>
+
+      <button id="photo-exit" class="photo-exit" type="button" hidden>Exit photo mode <kbd>H</kbd></button>
+      <div class="photo-tools" hidden>
+        <p>Drag to frame · Scroll or pinch to zoom</p>
+        <button id="photo-capture" class="primary-button" type="button">Capture a postcard <kbd>P</kbd></button>
+        <p id="photo-status" class="photo-status" role="status"></p>
+      </div>
+      <div class="photo-flash" aria-hidden="true"></div>
+
+      <div id="info-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="info-title" hidden>
+        <div class="modal__backdrop" data-close="info-modal"></div>
+        <section class="modal__card">
+          <button class="modal__close" type="button" data-close="info-modal" aria-label="Close about panel">×</button>
+          <p class="eyebrow">WELCOME TO</p>
+          <h2 id="info-title">Little Summer</h2>
+          <p class="modal__lead">An original, sun-soaked neighborhood made for wandering. No timers, no wrong turns — just five little secrets waiting to be noticed.</p>
+          <div class="instructions">
+            <div><span class="instruction-icon">WASD</span><p><strong>Take a walk</strong><small>Arrow keys work too. Hold Shift to run.</small></p></div>
+            <div><span class="instruction-icon">↔</span><p><strong>Look around</strong><small>Drag the world and scroll to zoom.</small></p></div>
+            <div><span class="instruction-icon">E</span><p><strong>Make a discovery</strong><small>Interact when something catches your eye.</small></p></div>
+          </div>
+          <p class="modal__note">On touch screens, use the left joystick to walk and drag the right side to look around. Sound starts when you switch it on.</p>
+        </section>
+      </div>
+
+      <div id="journal-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="journal-title" hidden>
+        <div class="modal__backdrop" data-close="journal-modal"></div>
+        <section class="modal__card modal__card--journal">
+          <button class="modal__close" type="button" data-close="journal-modal" aria-label="Close secret journal">×</button>
+          <p class="eyebrow">THINGS EASY TO MISS</p>
+          <h2 id="journal-title">Your little discoveries</h2>
+          <p class="modal__lead">The best parts of summer rarely ask for attention.</p>
+          <ol id="secret-list" class="secret-list"></ol>
+          <button id="reset-progress" class="text-button" type="button">Reset discoveries</button>
+        </section>
+      </div>
+
+      <div id="complete-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="complete-title" hidden>
+        <div class="modal__backdrop"></div>
+        <section class="modal__card modal__card--complete">
+          <div class="completion-sun" aria-hidden="true">✦</div>
+          <p class="eyebrow">FIVE OUT OF FIVE</p>
+          <h2 id="complete-title">You noticed the little things.</h2>
+          <p class="modal__lead">Every secret is part of your summer now. Stay a while — the light is lovely this afternoon.</p>
+          <button class="primary-button" type="button" data-close="complete-modal">Keep wandering</button>
+        </section>
+      </div>
+
+      <div class="vignette" aria-hidden="true"></div>
+      <div class="grain" aria-hidden="true"></div>
+    </main>
+    <noscript><p style="position:fixed;inset:0;z-index:200;display:grid;place-items:center;margin:0;background:#f7f2e7">Please enable JavaScript to visit Little Summer.</p></noscript>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
