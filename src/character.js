@@ -85,7 +85,7 @@ export class Character {
   face(direction, dt) {
     const target = Math.atan2(direction.x, direction.z);
     const delta = Math.atan2(Math.sin(target - this.heading), Math.cos(target - this.heading));
-    this.heading += delta * (1 - Math.exp(-dt * 12));
+    this.heading += delta * (1 - Math.exp(-dt * 16));
     this.group.rotation.y = this.heading;
   }
 }

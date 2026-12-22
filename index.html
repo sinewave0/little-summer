@@ -63,6 +63,12 @@
         <div><small>SECRET DISCOVERED</small><h3 id="toast-title"></h3><p id="toast-copy"></p></div>
       </div>
 
+      <aside id="welcome-hint" class="welcome-hint hud" role="status" aria-live="polite" hidden>
+        <span class="welcome-hint__spark" aria-hidden="true">✦</span>
+        <p><strong>Five little secrets are hiding nearby.</strong><span>Walk up to something that catches your eye, then press <kbd>E</kbd>.</span></p>
+        <button id="welcome-dismiss" class="welcome-hint__close" type="button" aria-label="Dismiss hint">×</button>
+      </aside>
+
       <div id="joystick" class="joystick hud" aria-label="Movement joystick">
         <span class="joystick__ring"></span><span id="joystick-knob" class="joystick__knob"></span>
       </div>
@@ -88,6 +94,18 @@
             <div><span class="instruction-icon">WASD</span><p><strong>Take a walk</strong><small>Arrow keys work too. Hold Shift to run.</small></p></div>
             <div><span class="instruction-icon">↔</span><p><strong>Look around</strong><small>Drag the world and scroll to zoom.</small></p></div>
             <div><span class="instruction-icon">E</span><p><strong>Make a discovery</strong><small>Interact when something catches your eye.</small></p></div>
+          </div>
+          <div class="quality-picker">
+            <div class="quality-picker__copy">
+              <strong>Graphics quality</strong>
+              <small id="quality-resolved">Auto — detected High</small>
+            </div>
+            <div class="quality-options" role="group" aria-label="Graphics quality">
+              <button type="button" data-quality="auto">Auto</button>
+              <button type="button" data-quality="low">Low</button>
+              <button type="button" data-quality="medium">Medium</button>
+              <button type="button" data-quality="high">High</button>
+            </div>
           </div>
           <p class="modal__note">On touch screens, use the left joystick to walk and drag the right side to look around. Sound starts when you switch it on.</p>
         </section>

@@ -27,6 +27,10 @@ function cachedMaterial(color) {
   return materialCache.get(color);
 }
 
+const TREE_TRUNK_GEOMETRY = new THREE.CylinderGeometry(0.23, 0.34, 2.8, 6);
+const TREE_CROWN_GEOMETRY = new THREE.IcosahedronGeometry(1.55, 1);
+const RIPPLE_GEOMETRY = new THREE.RingGeometry(0.46, 0.5, 24).rotateX(-Math.PI / 2);
+
 function mesh(geometry, material, x = 0, y = 0, z = 0, shadows = true) {
   const object = new THREE.Mesh(geometry, material);
   object.position.set(x, y, z);
@@ -103,16 +107,15 @@ function createHouse(scene, colliders, options) {
 
 function createTree(scene, colliders, x, z, scale = 1, colorIndex = 0) {
   const group = new THREE.Group();
-  const trunk = mesh(new THREE.CylinderGeometry(0.23, 0.34, 2.8, 6), MAT.trunk, 0, 1.4, 0);
+  const trunk = mesh(TREE_TRUNK_GEOMETRY, MAT.trunk, 0, 1.4, 0);
   group.add(trunk);
   const leafMat = MAT.leaves[colorIndex % MAT.leaves.length];
-  const crownGeometry = new THREE.IcosahedronGeometry(1.55, 1);
   const crowns = [
     [-0.65, 3.25, 0.1, 1], [0.65, 3.35, 0.15, 1.1],
     [0, 4.25, 0, 1.15], [0.05, 3.3, -0.75, 0.9],
   ];
   for (const [cx, cy, cz, cs] of crowns) {
-    const crown = mesh(crownGeometry, leafMat, cx, cy, cz);
+    const crown = mesh(TREE_CROWN_GEOMETRY, leafMat, cx, cy, cz);
     crown.scale.set(cs, cs * 0.9, cs);
     crown.rotation.set(range(0, 1), range(0, 1), range(0, 1));
     group.add(crown);
@@ -166,17 +169,40 @@ function createPond(scene, colliders) {
   scene.add(water);
   colliders.push({ type: 'ellipse', x: cx, z: cz, rx: rx + 0.25, rz: rz + 0.25 });
 
-  const ripples = [];
-  const rippleMaterial = new THREE.MeshBasicMaterial({ color: 0xd9f2df, transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false });
-  for (let i = 0; i < 6; i++) {
-    const ripple = new THREE.Mesh(new THREE.RingGeometry(0.46, 0.5, 24), rippleMaterial.clone());
-    ripple.rotation.x = -Math.PI / 2;
-    ripple.position.set(cx + range(-5, 5), 0.085, cz + range(-3, 3));
-    ripple.userData.phase = i / 6;
-    ripple.userData.dynamic = true;
-    scene.add(ripple);
-    ripples.push(ripple);
+  const rippleMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false });
+  const rippleWaterTint = new THREE.Color(0x73c4c5);
+  const rippleFoamTint = new THREE.Color(0xd9f2df);
+  const rippleTint = new THREE.Color();
+  const rippleData = [];
+  const rippleCount = 6;
+  for (let i = 0; i < rippleCount; i++) {
+    rippleData.push({ x: cx + range(-5, 5), z: cz + range(-3, 3), phase: i / rippleCount });
   }
+  const ripples = new THREE.InstancedMesh(RIPPLE_GEOMETRY, rippleMaterial, rippleCount);
+  ripples.castShadow = false;
+  ripples.receiveShadow = false;
+  ripples.frustumCulled = false;
+  ripples.userData.dynamic = true;
+  const rippleDummy = new THREE.Object3D();
+  function placeRipples(time) {
+    for (let i = 0; i < rippleCount; i++) {
+      const data = rippleData[i];
+      const phase = (time * 0.16 + data.phase) % 1;
+      const scale = 0.7 + phase * 5;
+      rippleDummy.position.set(data.x, 0.085, data.z);
+      rippleDummy.scale.set(scale, 1, scale);
+      rippleDummy.updateMatrix();
+      ripples.setMatrixAt(i, rippleDummy.matrix);
+      // Fade each ring toward the water colour instead of relying on per-ring opacity.
+      rippleTint.copy(rippleWaterTint).lerp(rippleFoamTint, 1 - phase);
+      ripples.setColorAt(i, rippleTint);
+    }
+    ripples.instanceMatrix.needsUpdate = true;
+    if (ripples.instanceColor) ripples.instanceColor.needsUpdate = true;
+    ripples.material.opacity = 0.18 + Math.sin(time * 1.1) * 0.03;
+  }
+  placeRipples(0);
+  scene.add(ripples);
 
   for (let i = 0; i < 19; i++) {
     const a = (i / 19) * Math.PI * 2 + range(-0.08, 0.08);
@@ -195,7 +221,7 @@ function createPond(scene, colliders) {
     reed.rotation.z = range(-0.15, 0.15);
     scene.add(reed);
   }
-  return { water, ripples };
+  return { water, ripples, placeRipples };
 }
 
 function createUtilityPoles(scene, colliders) {
@@ -210,6 +236,7 @@ function createUtilityPoles(scene, colliders) {
     }
   }
   const wireMat = new THREE.LineBasicMaterial({ color: 0x4d5d55, transparent: true, opacity: 0.75 });
+  const wirePositions = [];
   for (let i = 0; i < positions.length - 1; i++) {
     for (const dx of [-0.8, 0, 0.8]) {
       const z1 = positions[i], z2 = positions[i + 1];
@@ -218,10 +245,16 @@ function createUtilityPoles(scene, colliders) {
         new THREE.Vector3(x + dx, 6.7, (z1 + z2) / 2),
         new THREE.Vector3(x + dx, 7.52, z2),
       ]);
-      const geometry = new THREE.BufferGeometry().setFromPoints(curve.getPoints(18));
-      scene.add(new THREE.Line(geometry, wireMat));
+      const points = curve.getPoints(18);
+      for (let p = 0; p < points.length - 1; p++) {
+        const a = points[p], b = points[p + 1];
+        wirePositions.push(a.x, a.y, a.z, b.x, b.y, b.z);
+      }
     }
   }
+  const wireGeometry = new THREE.BufferGeometry();
+  wireGeometry.setAttribute('position', new THREE.Float32BufferAttribute(wirePositions, 3));
+  scene.add(new THREE.LineSegments(wireGeometry, wireMat));
 }
 
 function createFlowers(scene) {
@@ -309,11 +342,10 @@ function createBirds(scene) {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute([
     -0.65, 0, 0, 0, 0.18, 0, 0, 0.18, 0, 0.65, 0, 0,
   ], 3));
+  const birdMaterial = new THREE.LineBasicMaterial({ color: 0x526c67, transparent: true, opacity: 0.65 });
   for (let i = 0; i < 6; i++) {
     const group = new THREE.Group();
-    group.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({
-      color: 0x526c67, transparent: true, opacity: 0.65,
-    })));
+    group.add(new THREE.LineSegments(geometry, birdMaterial));
     group.userData.origin = new THREE.Vector3(-35 + i * 12, 20 + range(-3, 5), -55 - range(0, 22));
     group.userData.dynamic = true;
     group.position.copy(group.userData.origin);
@@ -340,8 +372,13 @@ function mergeStaticWorld(root) {
   });
 
   let mergedCount = 0;
+  const mergedSources = new Set();
+  const retainedSources = new Set();
   for (const bucket of buckets.values()) {
-    if (bucket.objects.length < 2) continue;
+    if (bucket.objects.length < 2) {
+      for (const object of bucket.objects) retainedSources.add(object.geometry);
+      continue;
+    }
     const geometries = bucket.objects.map(object => {
       let geometry = object.geometry.index ? object.geometry.toNonIndexed() : object.geometry.clone();
       for (const name of Object.keys(geometry.attributes)) {
@@ -358,9 +395,17 @@ function mergeStaticWorld(root) {
     combined.castShadow = bucket.cast;
     combined.receiveShadow = bucket.receive;
     combined.name = 'merged-static-world';
+    combined.matrixAutoUpdate = false;
     root.add(combined);
-    for (const object of bucket.objects) object.removeFromParent();
+    for (const object of bucket.objects) {
+      mergedSources.add(object.geometry);
+      object.removeFromParent();
+    }
     mergedCount += bucket.objects.length - 1;
+  }
+  // Release the hundreds of one-off geometry objects now folded into the merged meshes.
+  for (const geometry of mergedSources) {
+    if (!retainedSources.has(geometry)) geometry.dispose();
   }
   return { originalCount, mergedCount };
 }
@@ -454,6 +499,7 @@ export function createWorld(scene) {
   ];
   const birds = createBirds(root);
   const stats = mergeStaticWorld(root);
+  root.matrixAutoUpdate = false;
 
   function canMove(x, z, radius = 0.42) {
     if (Math.abs(x) > 70 || z > 66 || z < -70) return false;
@@ -474,12 +520,7 @@ export function createWorld(scene) {
       cloud.position.x += cloud.userData.speed * dt;
       if (cloud.position.x > 100) cloud.position.x = -100;
     }
-    for (const ripple of pond.ripples) {
-      const phase = (time * 0.16 + ripple.userData.phase) % 1;
-      const scale = 0.7 + phase * 5;
-      ripple.scale.setScalar(scale);
-      ripple.material.opacity = (1 - phase) * 0.22;
-    }
+    pond.placeRipples(time);
     pond.water.material.opacity = 0.86 + Math.sin(time * 0.8) * 0.025;
     for (let i = 0; i < birds.length; i++) {
       const bird = birds[i];

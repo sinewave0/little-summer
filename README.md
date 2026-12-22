@@ -20,6 +20,18 @@ npm run preview
 
 The build uses relative asset paths and is written to `dist/`. Serve it with any static HTTP server; opening ES modules directly from `file://` is not supported by browsers.
 
+## Graphics quality
+
+The game picks a quality tier automatically from available memory, CPU cores, pointer type, and pixel density. You can override it in **About → Graphics quality**, or with a URL parameter such as `?quality=low`, `?quality=medium`, or `?quality=high`. Manual choices are saved in the browser.
+
+| Tier | Pixel ratio | Anti-aliasing | Shadows | Notes |
+| --- | --- | --- | --- | --- |
+| Low | 1.0× | off | off | No backdrop blur or film grain; built for low-RAM laptops |
+| Medium | 1.15× | off | 1024² PCF | Full effects, lighter shadow map |
+| High | 1.5× (up to 1.75×) | on | 2048² PCF Soft | Default on capable machines |
+
+All tiers share the same adaptive frame-rate governor: if frames run long for several seconds, the pixel ratio steps down (down to 0.65×) and then the frame cap falls from 60 to 30 FPS. Resolution only creeps back up after a long steady stretch, and upgrades lock if they trigger a slowdown. Anti-aliasing is chosen when the renderer starts, so switching to High at runtime applies anti-aliasing on the next visit.
+
 ## Controls
 
 - **WASD / arrow keys:** walk
@@ -37,9 +49,12 @@ Discoveries are saved locally in your browser. Use the secret journal to reset t
 
 ## Implementation notes
 
-- Static meshes are merged by material and shadow settings after the world is built. Dynamic clouds, water, birds, secrets, and character parts remain independent.
-- The shadow camera follows the player, keeping shadow resolution concentrated where it is visible.
+- Static meshes are merged by material and shadow settings after the world is built; source geometries are disposed after merging. Dynamic clouds, water, ripples, birds, secrets, and character parts remain independent.
+- Pond ripples are a single instanced mesh and all utility wires are one line-segments mesh, keeping draw calls low.
+- The shadow camera follows the player, keeping shadow resolution concentrated where it is visible. The shadow pass is skipped while the player is idle and only refreshed on a slow cadence for character and secret animation.
+- The render loop is capped at 60 FPS (with a 30 FPS fallback), pauses completely while a modal is open, and stops when the tab is hidden.
 - World collision covers houses, trees, poles, furniture, pond, and outer boundaries.
+- The page defines interactive control buttons with proper `aria-pressed`, focus trapping, and keyboard shortcuts, and respects `prefers-reduced-motion`.
 - Postcards are rendered locally from the WebGL canvas; no image data leaves the browser.
 
 ## Fonts

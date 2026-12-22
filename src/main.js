@@ -9,6 +9,7 @@ import { createWorld } from './world.js';
 import { Character } from './character.js';
 import { createSecrets, updateSecrets } from './secrets.js';
 import { AudioManager } from './audio.js';
+import { QualityManager, QUALITY_PRESETS } from './quality.js';
 
 const $ = selector => document.querySelector(selector);
 const canvas = $('#world');
@@ -18,6 +19,7 @@ const loadingLabel = $('#loading-label');
 const interactButton = $('#interact');
 const toast = $('#toast');
 const STORAGE_KEY = 'little-summer.discoveries.v1';
+const HINT_KEY = 'little-summer.hint.v1';
 const nextPaint = () => new Promise(resolve => requestAnimationFrame(resolve));
 
 function loadingProgress(percent, label) {
@@ -26,32 +28,42 @@ function loadingProgress(percent, label) {
 }
 
 async function boot() {
+  const quality = new QualityManager();
+  let settings = quality.settings;
+  let maxFps = settings.maxFps;
+  let frameInterval = 1000 / maxFps;
+  let pixelRatio = Math.min(window.devicePixelRatio || 1, settings.pixelRatio);
+
   loadingProgress(8, 'Gathering the sunshine…');
   await nextPaint();
 
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: settings.antialias, powerPreference: 'high-performance' });
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const preferredPixelRatio = Math.min(window.devicePixelRatio || 1, window.matchMedia('(pointer: coarse)').matches ? 1.5 : 1.75);
-  renderer.setPixelRatio(preferredPixelRatio);
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.setPixelRatio(pixelRatio);
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
+  renderer.shadowMap.enabled = settings.shadows;
+  renderer.shadowMap.type = settings.shadowType === 'soft' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
+  document.body.classList.toggle('quality-low', !settings.cssEffects);
+  canvas.dataset.tier = settings.tier;
+  canvas.dataset.shadows = String(settings.shadows);
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x8ed3e6);
   scene.fog = new THREE.Fog(0x9dd7df, 65, 145);
 
   const initialAspect = window.innerWidth / window.innerHeight;
-  const camera = new THREE.PerspectiveCamera(initialAspect < 0.8 ? 64 : 52, initialAspect, 0.1, 240);
+  const camera = new THREE.PerspectiveCamera(initialAspect < 0.8 ? 64 : 52, initialAspect, 0.1, 180);
   const hemisphere = new THREE.HemisphereLight(0xfff1d2, 0x668568, 2.15);
   scene.add(hemisphere);
   const sun = new THREE.DirectionalLight(0xffdfaa, 3.1);
   sun.position.set(-32, 52, 28);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.castShadow = settings.shadows;
+  sun.shadow.mapSize.set(settings.shadowMapSize, settings.shadowMapSize);
   sun.shadow.camera.left = -44;
   sun.shadow.camera.right = 44;
   sun.shadow.camera.top = 44;
@@ -108,6 +120,26 @@ async function boot() {
   let resetArmed = false;
   let resetTimer = null;
   let lastFocus = null;
+  let activeModal = null;
+  let photoMode = false;
+  let nextFrameAt = 0;
+  let lastRenderedAt = 0;
+  let shadowFrame = 0;
+  let hintTimer = null;
+  let lastShadowHeading = character.heading;
+  const lastShadowPosition = character.group.position.clone();
+  const adaptive = {
+    dpr: pixelRatio,
+    minDpr: Math.min(settings.tier === 'high' ? 0.75 : 0.65, Math.min(window.devicePixelRatio || 1, settings.maxPixelRatio)),
+    maxDpr: Math.min(window.devicePixelRatio || 1, settings.maxPixelRatio),
+    frames: 0,
+    slow: 0,
+    fast: 0,
+    cooldown: 0,
+    upgrades: 0,
+    upgradeLocked: false,
+    fpsReduced: false,
+  };
   const cameraTarget = new THREE.Vector3();
   const desiredTarget = new THREE.Vector3();
   const desiredCamera = new THREE.Vector3();
@@ -116,10 +148,60 @@ async function boot() {
   const movement = new THREE.Vector3();
   const clock = new THREE.Clock();
 
+  function applyPixelRatio(value) {
+    const next = THREE.MathUtils.clamp(value, adaptive.minDpr, adaptive.maxDpr);
+    if (Math.abs(next - adaptive.dpr) < 0.001 && Math.abs(renderer.getPixelRatio() - next) < 0.001) return;
+    adaptive.dpr = next;
+    renderer.setPixelRatio(next);
+    canvas.dataset.pixelRatio = next.toFixed(2);
+  }
+
+  function applyQuality(nextSettings) {
+    settings = nextSettings;
+    maxFps = settings.maxFps;
+    frameInterval = 1000 / maxFps;
+    document.body.classList.toggle('quality-low', !settings.cssEffects);
+    canvas.dataset.tier = settings.tier;
+    canvas.dataset.shadows = String(settings.shadows);
+    adaptive.maxDpr = Math.min(window.devicePixelRatio || 1, settings.maxPixelRatio);
+    adaptive.minDpr = Math.min(settings.tier === 'high' ? 0.75 : 0.65, adaptive.maxDpr);
+    adaptive.frames = adaptive.slow = adaptive.fast = 0;
+    adaptive.cooldown = 1;
+    adaptive.upgrades = 0;
+    adaptive.upgradeLocked = false;
+    adaptive.fpsReduced = false;
+    applyPixelRatio(Math.min(window.devicePixelRatio || 1, settings.pixelRatio));
+
+    const nextType = settings.shadowType === 'soft' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    const nextSize = settings.shadowMapSize;
+    const recompile = renderer.shadowMap.enabled !== settings.shadows
+      || renderer.shadowMap.type !== nextType
+      || sun.castShadow !== settings.shadows;
+    renderer.shadowMap.enabled = settings.shadows;
+    renderer.shadowMap.type = nextType;
+    sun.castShadow = settings.shadows;
+    if (sun.shadow.mapSize.x !== nextSize || sun.shadow.mapSize.y !== nextSize) {
+      sun.shadow.mapSize.set(nextSize, nextSize);
+      if (sun.shadow.map) {
+        sun.shadow.map.dispose();
+        sun.shadow.map = null;
+      }
+    }
+    if (recompile) {
+      scene.traverse(object => {
+        if (!object.material) return;
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        for (const material of materials) material.needsUpdate = true;
+      });
+    }
+    renderer.shadowMap.needsUpdate = true;
+    lastRenderedAt = 0;
+  }
+
   function updateCounter() {
     const count = secrets.filter(secret => secret.found).length;
     $('#secret-count').textContent = count;
-    $('#journal-open').setAttribute('aria-label', `Open secret journal, ${count} of 5 discovered`);
+    $('#journal-open').setAttribute('aria-label', `Open secret journal, ${count} of ${secrets.length} discovered`);
     return count;
   }
 
@@ -148,18 +230,20 @@ async function boot() {
   }
 
   function anyModalOpen() {
-    return Boolean(document.querySelector('.modal:not([hidden])'));
+    return activeModal !== null;
   }
 
   function openModal(id) {
     if (!loaded) return;
-    const alreadyOpen = anyModalOpen();
-    if (!alreadyOpen) lastFocus = document.activeElement;
+    if (!activeModal) lastFocus = document.activeElement;
     closePhotoMode();
+    hideWelcomeHint();
     keys.clear();
     joystick.x = joystick.y = 0;
+    if (activeModal && activeModal !== id) $(`#${activeModal}`).hidden = true;
     if (id === 'journal-modal') renderJournal();
     if (id === 'complete-modal') completionPending = false;
+    activeModal = id;
     $(`#${id}`).hidden = false;
     interactButton.hidden = true;
     audio.click();
@@ -171,6 +255,9 @@ async function boot() {
     const modal = $(`#${id}`);
     if (!modal || modal.hidden) return;
     modal.hidden = true;
+    if (activeModal === id) activeModal = null;
+    clock.getDelta();
+    lastRenderedAt = 0;
     audio.click();
     if (lastFocus instanceof HTMLElement) lastFocus.focus({ preventScroll: true });
     if (completionPending && id !== 'complete-modal') {
@@ -180,7 +267,7 @@ async function boot() {
   }
 
   function showCompletion() {
-    if (completionPending && !anyModalOpen()) openModal('complete-modal');
+    if (completionPending && !activeModal) openModal('complete-modal');
   }
 
   function toggleSound() {
@@ -191,8 +278,10 @@ async function boot() {
   }
 
   function enterPhotoMode() {
-    if (!loaded || anyModalOpen()) return;
+    if (!loaded || anyModalOpen() || photoMode) return;
     keys.clear();
+    hideWelcomeHint();
+    photoMode = true;
     document.body.classList.add('photo-mode');
     $('#photo-exit').hidden = false;
     $('.photo-tools').hidden = false;
@@ -201,18 +290,20 @@ async function boot() {
   }
 
   function closePhotoMode() {
+    if (!photoMode) return;
+    photoMode = false;
     document.body.classList.remove('photo-mode');
     $('#photo-exit').hidden = true;
     $('.photo-tools').hidden = true;
   }
 
   function togglePhotoMode() {
-    if (document.body.classList.contains('photo-mode')) closePhotoMode();
+    if (photoMode) closePhotoMode();
     else enterPhotoMode();
   }
 
   function capturePostcard() {
-    if (!document.body.classList.contains('photo-mode')) return;
+    if (!photoMode) return;
     const button = $('#photo-capture');
     button.disabled = true;
     try {
@@ -265,6 +356,51 @@ async function boot() {
     }
   }
 
+  function hideWelcomeHint(persist = true) {
+    const hint = $('#welcome-hint');
+    if (!hint || hint.hidden) return;
+    clearTimeout(hintTimer);
+    hint.classList.remove('is-visible');
+    hintTimer = setTimeout(() => { hint.hidden = true; }, 320);
+    if (persist) {
+      try { localStorage.setItem(HINT_KEY, '1'); } catch { /* Ignore storage errors. */ }
+    }
+  }
+
+  function maybeShowWelcomeHint() {
+    let seen = false;
+    try { seen = localStorage.getItem(HINT_KEY) === '1'; } catch { /* Show the hint when storage is unavailable. */ }
+    if (seen) return;
+    const hint = $('#welcome-hint');
+    if (!hint) return;
+    hint.hidden = false;
+    requestAnimationFrame(() => hint.classList.add('is-visible'));
+    hintTimer = setTimeout(() => hideWelcomeHint(), 11000);
+  }
+
+  const qualityButtons = [...document.querySelectorAll('button[data-quality]')];
+  function syncQualityUI() {
+    for (const button of qualityButtons) {
+      button.setAttribute('aria-pressed', String(button.dataset.quality === quality.preference));
+    }
+    const resolved = $('#quality-resolved');
+    if (resolved) {
+      resolved.textContent = quality.isAuto
+        ? `Auto — detected ${QUALITY_PRESETS[quality.autoTier].label}`
+        : `Manual — ${settings.label}`;
+    }
+  }
+  syncQualityUI();
+  for (const button of qualityButtons) {
+    button.addEventListener('click', () => {
+      if (!quality.setPreference(button.dataset.quality)) return;
+      applyQuality(quality.settings);
+      syncQualityUI();
+      audio.click();
+    });
+  }
+  $('#welcome-dismiss')?.addEventListener('click', () => hideWelcomeHint());
+
   $('#sound-toggle').addEventListener('click', toggleSound);
   $('#photo-toggle').addEventListener('click', togglePhotoMode);
   $('#photo-exit').addEventListener('click', closePhotoMode);
@@ -310,7 +446,7 @@ async function boot() {
 
   window.addEventListener('keydown', event => {
     if (event.code === 'Tab') {
-      const modal = document.querySelector('.modal:not([hidden])');
+      const modal = activeModal ? $(`#${activeModal}`) : null;
       if (!modal) return;
       const focusable = [...modal.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
         .filter(element => !element.disabled && element.offsetParent !== null);
@@ -328,8 +464,7 @@ async function boot() {
     }
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(event.code)) event.preventDefault();
     if (event.code === 'Escape') {
-      const open = document.querySelector('.modal:not([hidden])');
-      if (open) closeModal(open.id);
+      if (activeModal) closeModal(activeModal);
       else closePhotoMode();
       return;
     }
@@ -450,8 +585,11 @@ async function boot() {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.fov = camera.aspect < 0.8 ? 64 : 52;
     camera.updateProjectionMatrix();
-    renderer.setPixelRatio(preferredPixelRatio);
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    adaptive.maxDpr = Math.min(window.devicePixelRatio || 1, settings.maxPixelRatio);
+    adaptive.minDpr = Math.min(settings.tier === 'high' ? 0.75 : 0.65, adaptive.maxDpr);
+    adaptive.dpr = Math.min(adaptive.dpr, adaptive.maxDpr);
+    if (renderer.getPixelRatio() !== adaptive.dpr) renderer.setPixelRatio(adaptive.dpr);
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
   });
 
   function updatePlayer(dt) {
@@ -498,7 +636,7 @@ async function boot() {
       character.group.position.y + 1.2 + Math.sin(pitch) * cameraDistance,
       character.group.position.z + Math.cos(yaw) * horizontal,
     );
-    const blend = snap ? 1 : 1 - Math.exp(-dt * 7);
+    const blend = snap ? 1 : 1 - Math.exp(-dt * 9);
     camera.position.lerp(desiredCamera, blend);
     desiredTarget.set(character.group.position.x, character.group.position.y + 1.25, character.group.position.z);
     cameraTarget.lerp(desiredTarget, blend);
@@ -509,7 +647,7 @@ async function boot() {
 
   function updateNearestSecret() {
     nearestSecret = null;
-    let nearestDistance = 2.75;
+    let nearestDistance = 3;
     for (const secret of secrets) {
       if (secret.found) continue;
       const dx = secret.group.position.x - character.group.position.x;
@@ -520,10 +658,11 @@ async function boot() {
         nearestSecret = secret;
       }
     }
-    interactButton.hidden = !nearestSecret || anyModalOpen() || document.body.classList.contains('photo-mode');
+    interactButton.hidden = !nearestSecret || activeModal !== null || photoMode;
   }
 
   updateCounter();
+  syncQualityUI();
   updateCamera(0, true);
   sun.target.position.copy(character.group.position);
   loadingProgress(92, 'Warming up the afternoon light…');
@@ -533,11 +672,63 @@ async function boot() {
   renderer.render(scene, camera);
   canvas.dataset.drawCalls = String(renderer.info.render.calls);
   canvas.dataset.triangles = String(renderer.info.render.triangles);
+  canvas.dataset.tier = settings.tier;
+  canvas.dataset.pixelRatio = adaptive.dpr.toFixed(2);
+
+  // Adaptive resolution: step the pixel ratio down when frames run long, and creep
+  // back up only after a long stretch of steady frames. Any downgrade after an
+  // upgrade locks upgrades for the current tier so quality cannot oscillate.
+  function trackPerformance(now) {
+    if (!lastRenderedAt) {
+      lastRenderedAt = now;
+      return;
+    }
+    const delta = now - lastRenderedAt;
+    lastRenderedAt = now;
+    adaptive.frames++;
+    if (delta > frameInterval * 1.6) adaptive.slow++;
+    else if (delta < frameInterval * 1.35) adaptive.fast++;
+    if (adaptive.frames < 60) return;
+    const total = adaptive.frames;
+    const slow = adaptive.slow;
+    const fast = adaptive.fast;
+    adaptive.frames = adaptive.slow = adaptive.fast = 0;
+    if (adaptive.cooldown > 0) {
+      adaptive.cooldown--;
+      return;
+    }
+    if (slow / total > 0.25) {
+      if (adaptive.dpr > adaptive.minDpr + 0.01) {
+        if (adaptive.upgrades > 0) adaptive.upgradeLocked = true;
+        applyPixelRatio(Math.max(adaptive.minDpr, adaptive.dpr - 0.15));
+        adaptive.upgrades = 0;
+      } else if (!adaptive.fpsReduced) {
+        adaptive.fpsReduced = true;
+        frameInterval = 1000 / 30;
+      }
+      adaptive.cooldown = 1;
+      return;
+    }
+    if (slow === 0 && fast / total > 0.85 && adaptive.dpr < adaptive.maxDpr - 0.01
+      && !adaptive.fpsReduced && !adaptive.upgradeLocked && adaptive.upgrades < 3) {
+      applyPixelRatio(Math.min(adaptive.maxDpr, adaptive.dpr + 0.1));
+      adaptive.upgrades++;
+      adaptive.cooldown = 2;
+    }
+  }
 
   let elapsed = 0;
-  function animate() {
+  function animate(now) {
     requestAnimationFrame(animate);
     if (document.hidden) return;
+    if (now < nextFrameAt - 0.5) return;
+    nextFrameAt = Math.max(nextFrameAt + frameInterval, now - 0.5);
+    // Modals freeze the scene behind them: no wasted GPU work while reading.
+    if (activeModal) {
+      clock.getDelta();
+      audio.update(elapsed);
+      return;
+    }
     const dt = Math.min(clock.getDelta(), 0.05);
     elapsed += dt;
     if (loaded) {
@@ -550,9 +741,24 @@ async function boot() {
       updateSecrets(secrets, elapsed);
     }
     audio.update(elapsed);
+
+    // Shadows only re-render when the player moves, or on a slow cadence so
+    // character and secret animation still cast a live shadow.
+    if (settings.shadows) {
+      shadowFrame++;
+      const moved = character.group.position.distanceToSquared(lastShadowPosition) > 0.0004
+        || Math.abs(character.heading - lastShadowHeading) > 0.01;
+      if (moved || shadowFrame % (settings.tier === 'high' ? 2 : 3) === 0) {
+        renderer.shadowMap.needsUpdate = true;
+        lastShadowPosition.copy(character.group.position);
+        lastShadowHeading = character.heading;
+      }
+    }
+
     renderer.render(scene, camera);
+    trackPerformance(now);
   }
-  animate();
+  animate(performance.now());
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
@@ -562,6 +768,9 @@ async function boot() {
       audio.suspend();
     } else {
       clock.getDelta();
+      nextFrameAt = 0;
+      lastRenderedAt = 0;
+      adaptive.frames = adaptive.slow = adaptive.fast = 0;
       audio.resume();
     }
   });
@@ -577,6 +786,7 @@ async function boot() {
   loaded = true;
   loading.classList.add('is-done');
   setTimeout(() => { loading.hidden = true; }, 700);
+  setTimeout(maybeShowWelcomeHint, 1500);
 }
 
 boot().catch(error => {

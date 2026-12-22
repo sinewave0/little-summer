@@ -214,6 +214,37 @@ body.photo-mode .hud { opacity: 0; pointer-events: none; }
 .discovery p { margin: 0; color: #6e796e; font-size: 12px; line-height: 1.6; }
 @keyframes discovery-in { from { opacity: 0; transform: translate(-20px, -50%); } to { opacity: 1; transform: translate(0, -50%); } }
 
+.welcome-hint {
+  position: fixed;
+  z-index: 25;
+  top: 96px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(430px, calc(100vw - 32px));
+  padding: 12px 14px 12px 16px;
+  border: 1px solid rgba(255, 255, 255, .65);
+  border-radius: 6px;
+  background: rgba(255, 250, 240, .94);
+  box-shadow: 0 14px 45px rgba(42, 64, 54, .18);
+  backdrop-filter: blur(14px);
+  color: var(--ink);
+  opacity: 0;
+  transform: translate(-50%, -10px);
+  transition: opacity .32s ease, transform .32s ease;
+  pointer-events: none;
+}
+.welcome-hint.is-visible { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.welcome-hint__spark { color: #cb9137; font-size: 16px; line-height: 1; }
+.welcome-hint p { flex: 1; margin: 0; }
+.welcome-hint strong, .welcome-hint p span { display: block; }
+.welcome-hint strong { font-size: 12px; font-weight: 600; }
+.welcome-hint p span { margin-top: 3px; color: #6e796e; font-size: 10px; line-height: 1.5; }
+.welcome-hint kbd { border-color: rgba(38, 61, 56, .25); background: #fff; color: #38594d; }
+.welcome-hint__close { flex: 0 0 auto; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: rgba(38, 61, 56, .07); color: #657568; font-size: 15px; line-height: 1; cursor: pointer; }
+.welcome-hint__close:hover { background: rgba(38, 61, 56, .14); color: var(--ink); }
+
 .modal { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; }
 .modal__backdrop { position: absolute; inset: 0; background: rgba(31,52,47,.35); backdrop-filter: blur(9px); animation: fade-in .25s ease both; }
 .modal__card {
@@ -238,6 +269,14 @@ body.photo-mode .hud { opacity: 0; pointer-events: none; }
 .instructions strong, .instructions small { display: block; }
 .instructions strong { margin-bottom: 4px; font-size: 12px; font-weight: 600; }
 .instructions small { color: #7c867b; font-size: 10px; line-height: 1.4; }
+.quality-picker { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.quality-picker__copy strong, .quality-picker__copy small { display: block; }
+.quality-picker__copy strong { font-size: 11px; font-weight: 600; }
+.quality-picker__copy small { margin-top: 3px; color: #8b9287; font-size: 9px; }
+.quality-options { display: flex; gap: 3px; padding: 3px; border-radius: 20px; background: #ece7da; }
+.quality-options button { padding: 6px 10px; border: 0; border-radius: 16px; background: transparent; color: #7c867b; font-size: 9px; font-weight: 600; cursor: pointer; transition: background .2s, color .2s; }
+.quality-options button:hover { color: var(--ink); }
+.quality-options button[aria-pressed='true'] { background: #fffdf7; color: #38594d; box-shadow: 0 1px 4px rgba(38, 61, 56, .12); }
 .modal__note { margin: 20px 0 0; color: #8b9287; font-size: 10px; line-height: 1.65; }
 @keyframes fade-in { from { opacity: 0; } }
 @keyframes card-in { from { opacity: 0; transform: translateY(15px) scale(.98); } }
@@ -280,6 +319,7 @@ kbd { margin-left: 6px; padding: 2px 5px; border: 1px solid rgba(255,255,255,.4)
 
 @media (max-width: 700px) {
   .brand { top: 20px; left: 20px; }
+  .welcome-hint { top: 68px; padding: 10px 12px; }
   .brand h2 { font-size: 18px; }
   .brand p { display: none; }
   .brand__sun { width: 23px; height: 23px; }
@@ -300,6 +340,7 @@ kbd { margin-left: 6px; padding: 2px 5px; border: 1px solid rgba(255,255,255,.4)
 
 @media (max-width: 420px) {
   .brand > div { display: none; }
+  .quality-picker { flex-wrap: wrap; gap: 10px; }
 }
 
 @media (hover: none), (pointer: coarse) {
@@ -313,6 +354,29 @@ kbd { margin-left: 6px; padding: 2px 5px; border: 1px solid rgba(255,255,255,.4)
   .interact { bottom: 150px; }
   .interact__key::after { content: '↗'; font-size: 16px; }
 }
+
+/* Low tier: drop live backdrop blurs and blend modes over the WebGL canvas.
+   The panels switch to opaque-enough fills so they stay just as readable. */
+body.quality-low .icon-button,
+body.quality-low .secret-counter,
+body.quality-low .controls-hint,
+body.quality-low .interact,
+body.quality-low .discovery,
+body.quality-low .welcome-hint,
+body.quality-low .modal__backdrop,
+body.quality-low .photo-exit,
+body.quality-low .mobile-run,
+body.quality-low .joystick__ring { backdrop-filter: none; }
+body.quality-low .icon-button,
+body.quality-low .secret-counter { background: rgba(255, 250, 240, .97); }
+body.quality-low .controls-hint { background: rgba(42, 64, 54, .58); }
+body.quality-low .interact { background: rgba(255, 250, 240, .98); }
+body.quality-low .discovery,
+body.quality-low .welcome-hint { background: rgba(255, 250, 240, .99); }
+body.quality-low .modal__backdrop { background: rgba(31, 52, 47, .48); }
+body.quality-low .photo-exit { background: rgba(34, 53, 48, .68); }
+body.quality-low .grain { display: none; }
+body.quality-low .brand { filter: none; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
