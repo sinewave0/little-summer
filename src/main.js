@@ -10,7 +10,6 @@ import * as THREE from 'three';
 import { createWorld } from './world.js';
 import { Character } from './character.js';
 import { createSecrets, updateSecrets } from './secrets.js';
-import { AudioManager } from './audio.js';
 import { QualityManager, QUALITY_PRESETS } from './quality.js';
 
 const $ = selector => document.querySelector(selector);
@@ -74,7 +73,6 @@ async function boot() {
   const character = new Character(scene);
   character.reducedMotion = reduceMotion;
   const secrets = createSecrets(scene);
-  const audio = new AudioManager();
 
   let saved = [];
   try {
@@ -217,7 +215,6 @@ async function boot() {
     activeModal = id;
     $(`#${id}`).hidden = false;
     interactButton.hidden = true;
-    audio.stop();
     const close = $(`#${id} .modal__close`) || $(`#${id} .primary-button`);
     close?.focus();
   }
@@ -240,13 +237,6 @@ async function boot() {
     if (completionPending && !activeModal) openModal('complete-modal');
   }
 
-  function toggleSound() {
-    const enabled = audio.toggle();
-    const button = $('#sound-toggle');
-    button.setAttribute('aria-pressed', String(enabled));
-    button.setAttribute('aria-label', enabled ? 'Turn footsteps off' : 'Turn footsteps on');
-  }
-
   function enterPhotoMode() {
     if (!loaded || anyModalOpen() || photoMode) return;
     keys.clear();
@@ -257,7 +247,6 @@ async function boot() {
     $('#photo-exit').hidden = false;
     $('.photo-tools').hidden = false;
     $('#photo-status').textContent = '';
-    audio.stop();
   }
 
   function closePhotoMode() {
@@ -369,7 +358,6 @@ async function boot() {
   }
   $('#welcome-dismiss')?.addEventListener('click', () => hideWelcomeHint());
 
-  $('#sound-toggle').addEventListener('click', toggleSound);
   $('#photo-toggle').addEventListener('click', togglePhotoMode);
   $('#photo-exit').addEventListener('click', closePhotoMode);
   $('#photo-capture').addEventListener('click', capturePostcard);
@@ -434,7 +422,6 @@ async function boot() {
       else closePhotoMode();
       return;
     }
-    if (event.code === 'KeyM' && !event.repeat) { toggleSound(); return; }
     if (event.code === 'KeyH' && !event.repeat) { togglePhotoMode(); return; }
     if (event.code === 'KeyP' && !event.repeat) { capturePostcard(); return; }
     if (anyModalOpen()) return;
@@ -627,14 +614,7 @@ async function boot() {
       hideWelcomeHint();
       document.body.classList.add('exploring');
     }
-    const stepped = motion.advance(character, world, dt, photoMode ? 0 : x, photoMode ? 0 : y, yaw, running);
-    const speedFactor = THREE.MathUtils.clamp(motion.velocity.length() / RUN, 0, 1);
-    if (stepped && motion.grounded && !photoMode) {
-      const px = character.group.position.x, pz = character.group.position.z;
-      const surface = Math.abs(pz + 8) < 4.51 && Math.abs(px) >= 5.32 ? 'water'
-        : world.height(px, pz) > 0.1 ? 'path' : 'grass';
-      audio.step(surface, speedFactor, Math.floor(character.phase / Math.PI) & 1);
-    }
+    motion.advance(character, world, dt, photoMode ? 0 : x, photoMode ? 0 : y, yaw, running);
     if (motion.landingImpact > 1 && !reduceMotion) {
       landDip = Math.min(.16, motion.landingImpact * .022);
     }
@@ -810,13 +790,11 @@ async function boot() {
       keys.clear();
       endMobileRun();
       clock.getDelta();
-      audio.suspend();
     } else {
       clock.getDelta();
       nextFrameAt = 0;
       lastRenderedAt = 0;
       adaptive.frames = adaptive.slow = adaptive.fast = 0;
-      audio.resume();
     }
   });
   canvas.addEventListener('webglcontextlost', event => {
