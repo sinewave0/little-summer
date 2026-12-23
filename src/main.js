@@ -640,12 +640,14 @@ async function boot() {
     const stepped = motion.advance(character, world, dt, photoMode ? 0 : x, photoMode ? 0 : y, yaw, running);
     if (motion.tookOff) audio.jump();
     if (motion.landingImpact > 0) audio.land(motion.landingImpact);
+    const speedFactor = THREE.MathUtils.clamp(motion.velocity.length() / RUN, 0, 1);
     if (stepped && motion.grounded) {
       const px = character.group.position.x, pz = character.group.position.z;
       const surface = Math.abs(pz + 8) < 4.51 && Math.abs(px) >= 5.32 ? 'water'
         : world.height(px, pz) > 0.1 ? 'path' : 'grass';
-      audio.step(running, surface);
+      audio.step(surface, speedFactor, Math.floor(character.phase / Math.PI) & 1);
     }
+    audio.setFootsteps(speedFactor, motion.grounded);
     if (motion.landingImpact > 1 && !reduceMotion) {
       landDip = Math.min(.16, motion.landingImpact * .022);
     }

@@ -1,7 +1,9 @@
 // Fully procedural sound design: every layer is synthesized with WebAudio, so
 // the game downloads no audio files. Ambience = wind through leaves + cicadas,
-// plus scheduled birdsong. One-shot layers cover footsteps (by surface),
-// jumps, landings and UI.
+// plus scheduled birdsong. Footsteps follow the Summer Afternoon model: a soft
+// stride bed plus alternating footfalls whose level rises with the square of
+// speed and drops to silence while airborne. One-shot layers cover jumps,
+// landings and UI.
 export class AudioManager {
   constructor() {
     this.context = null;
@@ -13,6 +15,8 @@ export class AudioManager {
     this.pond = null;
     this.pondLevel = 0;
     this.duckLevel = 1;
+    this.stride = null;
+    this.strideLevel = 0;
   }
 
   ensure() {
@@ -92,10 +96,10 @@ export class AudioManager {
 
   createAmbience() {
     // Wind in the leaves: pink noise swelling slowly, filter breathing with it.
-    const wind = this.loop(this.pink, 'bandpass', 520, 0.6, 0.15);
-    this.lfo(0.07, 0.065, wind.gain.gain);
-    this.lfo(0.05, 170, wind.filter.frequency);
-    this.lfo(0.13, 0.02, wind.gain.gain);
+    const wind = this.loop(this.pink, 'bandpass', 720, 0.55, 0.115);
+    this.lfo(0.07, 0.05, wind.gain.gain);
+    this.lfo(0.05, 200, wind.filter.frequency);
+    this.lfo(0.13, 0.018, wind.gain.gain);
     // Cicadas: two bright bands with a fast tremolo so they shimmer, not buzz.
     const cicada = this.loop(this.noise, 'bandpass', 4800, 1.4, 0.045);
     this.lfo(12, 0.028, cicada.gain.gain);
@@ -103,19 +107,33 @@ export class AudioManager {
     const cicada2 = this.loop(this.noise, 'bandpass', 6300, 2.2, 0.018);
     this.lfo(0.09, 0.009, cicada2.gain.gain);
     this.lfo(9.5, 0.008, cicada2.gain.gain);
-    // A low, distant hush underneath everything.
-    this.loop(this.pink, 'lowpass', 240, 0.4, 0.05);
-    // Pond-side lapping, mixed in by proximity (see setEnvironment).
+    // Soft stride bed: follows walking speed and fades out in the air.
+    const stride = this.loop(this.pink, 'bandpass', 860, 0.5, 0, this.master);
+    this.stride = stride.gain;
+    // Pond-side lapping, mixed in by proximity (see setEnvironment). Kept in
+    // the upper mids so it reads as small ripples, never as a low rumble.
     const pond = this.context.createGain();
     pond.gain.value = this.pondLevel;
     pond.connect(this.master);
     this.pond = pond;
-    const lap = this.loop(this.pink, 'lowpass', 380, 0.7, 0.12, pond);
-    this.lfo(0.23, 0.05, lap.gain.gain);
-    const lap2 = this.loop(this.pink, 'bandpass', 820, 0.9, 0.045, pond);
-    this.lfo(0.31, 0.022, lap2.gain.gain);
-    const glints = this.loop(this.noise, 'bandpass', 2400, 2.4, 0.01, pond);
-    this.lfo(0.47, 0.004, glints.gain.gain);
+    const lap = this.loop(this.pink, 'bandpass', 560, 0.6, 0.075, pond);
+    this.lfo(0.23, 0.035, lap.gain.gain);
+    const lap2 = this.loop(this.pink, 'bandpass', 980, 0.9, 0.035, pond);
+    this.lfo(0.31, 0.018, lap2.gain.gain);
+    const glints = this.loop(this.noise, 'bandpass', 2600, 2.2, 0.008, pond);
+    this.lfo(0.47, 0.003, glints.gain.gain);
+  }
+
+  // Drive the soft stride bed from normalised walking speed (0..1). Grounded
+  // false silences it; level follows power2.in like Summer Afternoon's steps.
+  setFootsteps(speedFactor, grounded) {
+    const power = Math.min(1, Math.max(0, speedFactor || 0));
+    const level = grounded ? power * power * 0.045 : 0;
+    if (Math.abs(level - this.strideLevel) < 0.0015) return;
+    this.strideLevel = level;
+    if (this.stride && this.context) {
+      this.stride.gain.setTargetAtTime(level, this.context.currentTime, 0.06);
+    }
   }
 
   // Blend the pond lapping layer by distance from the water at (34, -28).
@@ -184,7 +202,7 @@ export class AudioManager {
   }
 
   // Filtered noise burst: the workhorse for feet, cloth, water and landings.
-  burst({ duration = 0.09, volume = 0.08, type = 'bandpass', frequency = 800, q = 1, delay = 0, rate = 1, sweepTo = null } = {}) {
+  burst({ duration = 0.09, volume = 0.08, type = 'bandpass', frequency = 800, q = 1, delay = 0, rate = 1, sweepTo = null, pan = 0 } = {}) {
     if (!this.enabled || !this.context) return;
     const now = this.context.currentTime + delay;
     const source = this.context.createBufferSource();
@@ -199,9 +217,26 @@ export class AudioManager {
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.exponentialRampToValueAtTime(volume, now + Math.min(0.025, duration * 0.3));
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-    source.connect(filter).connect(gain).connect(this.master);
+    source.connect(filter).connect(gain).connect(this.out(pan));
     source.start(now, Math.random() * 2);
     source.stop(now + duration + 0.03);
+  }
+
+  // Short pitched tap: the soft weight behind a footstep.
+  thud(frequency, endFrequency, duration, volume, pan = 0, delay = 0) {
+    if (!this.enabled || !this.context) return;
+    const now = this.context.currentTime + delay;
+    const osc = this.context.createOscillator();
+    const gain = this.context.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(frequency, now);
+    osc.frequency.exponentialRampToValueAtTime(endFrequency, now + duration);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(volume, now + 0.014);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    osc.connect(gain).connect(this.out(pan));
+    osc.start(now);
+    osc.stop(now + duration + 0.03);
   }
 
   chime() {
@@ -211,20 +246,32 @@ export class AudioManager {
     });
   }
 
-  step(running = false, surface = 'grass') {
-    if (!this.enabled) return;
-    const rate = 0.9 + Math.random() * 0.3;
+  // Soft, trainer-like footfall. speedFactor is normalised speed (0..1) and
+  // level follows speed squared (power2.in), alternating left/right pan.
+  step(surface = 'grass', speedFactor = .5, foot = 0) {
+    if (!this.enabled || !this.context) return;
+    const power = Math.min(1, Math.max(0, speedFactor));
+    const level = power * power;
+    if (level < 0.004) return;
+    const pan = (foot ? 1 : -1) * 0.12;
+    const rate = 0.92 + Math.random() * 0.18;
     if (surface === 'water') {
-      this.burst({ duration: running ? 0.16 : 0.2, volume: 0.09, type: 'lowpass', frequency: 900, rate });
-      this.burst({ duration: 0.1, volume: 0.04, frequency: 2400, q: 1.4, delay: 0.03, rate: rate * 1.2 });
+      this.burst({ duration: 0.17, volume: 0.13 * level, type: 'lowpass', frequency: 1100, rate, pan });
+      this.burst({ duration: 0.1, volume: 0.055 * level, frequency: 2500, q: 1.4, delay: 0.03, rate: rate * 1.2, pan });
+      this.thud(210, 130, 0.07, 0.025 * level, pan);
       return;
     }
     if (surface === 'path') {
-      this.burst({ duration: 0.07, volume: running ? 0.07 : 0.045, frequency: 750 + Math.random() * 350, q: 0.9, rate });
-    } else {
-      this.burst({ duration: 0.12, volume: running ? 0.05 : 0.032, frequency: 420 + Math.random() * 180, q: 0.7, rate });
+      // Light trainers on asphalt: a dry pat, a tiny tap, a hint of weight.
+      this.thud(118, 64, 0.075, 0.032 * level, pan);
+      this.burst({ duration: 0.075, volume: 0.062 * level, frequency: 980 + Math.random() * 260, q: 0.9, rate, pan });
+      this.burst({ duration: 0.028, volume: 0.022 * level, frequency: 2500 + Math.random() * 500, q: 1.3, delay: 0.008, rate: rate * 1.2, pan });
+      return;
     }
-    if (running) this.burst({ duration: 0.05, volume: 0.03, frequency: 1600, q: 1, rate: rate * 1.3 });
+    // Grass: muffled heel-toe brush with a soft leafy rustle on top.
+    this.thud(92, 58, 0.08, 0.026 * level, pan);
+    this.burst({ duration: 0.11, volume: 0.05 * level, frequency: 520 + Math.random() * 160, q: 0.65, rate, pan });
+    this.burst({ duration: 0.065, volume: 0.018 * level, frequency: 1400 + Math.random() * 400, q: 0.8, delay: 0.012, rate: rate * 1.15, pan });
   }
 
   jump() {
