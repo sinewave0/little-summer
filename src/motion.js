@@ -2,14 +2,49 @@ import { Vector3 } from 'three';
 
 export const WALK = 6.15;
 export const RUN = 10.5;
+export const ACCEL_RATE = 42;
+export const BRAKE_RATE = 62;
+export const REVERSE_RATE = 72;
+export const JUMP_VELOCITY = 4.9;
+export const GRAVITY = 15.5;
+export const COYOTE_TIME = 0.1;
+export const JUMP_BUFFER = 0.12;
 
 export class Motion {
   velocity = new Vector3();
   target = new Vector3();
   displacement = new Vector3();
+  vy = 0;
+  yOff = 0;
+  grounded = true;
+  coyote = 0;
+  buffer = 0;
+  cut = false;
+  landingImpact = 0;
+  tookOff = false;
 
   reset() {
     this.velocity.setScalar(0);
+    this.vy = 0;
+    this.yOff = 0;
+    this.grounded = true;
+    this.coyote = 0;
+    this.buffer = 0;
+    this.cut = false;
+    this.landingImpact = 0;
+    this.tookOff = false;
+  }
+
+  pressJump() {
+    this.buffer = JUMP_BUFFER;
+  }
+
+  // Releasing early clips the rise, so a tap hops and a hold soars.
+  releaseJump() {
+    if (!this.cut && this.vy > 0) {
+      this.vy *= 0.45;
+      this.cut = true;
+    }
   }
 
   advance(actor, world, dt, x, y, yaw, running) {
@@ -21,12 +56,14 @@ export class Motion {
 
     // Integrate exponential easing over the frame so that braking distance and
     // the first few steps are independent of the monitor refresh rate.
-    const rate = !speed ? 44 : this.velocity.dot(target) < 0 ? 52 : 31;
+    // Airborne steering is damped a little so a jump keeps its momentum.
+    const air = this.grounded ? 1 : 0.6;
+    const rate = (!speed ? BRAKE_RATE : this.velocity.dot(target) < 0 ? REVERSE_RATE : ACCEL_RATE) * air;
     const blend = -Math.expm1(-rate*dt);
     const delta = this.displacement.copy(this.velocity).sub(target)
       .multiplyScalar(blend/rate).addScaledVector(target,dt);
     this.velocity.lerp(target,blend);
-    if (this.velocity.lengthSq() < .0001) this.reset();
+    if (this.velocity.lengthSq() < .0001) this.velocity.setScalar(0);
 
     const p = actor.group.position;
     const startX = p.x, startZ = p.z;
@@ -37,7 +74,36 @@ export class Motion {
       if (dx && world.canMove(p.x+dx,p.z)) p.x+=dx;
       if (dz && world.canMove(p.x,p.z+dz)) p.z+=dz;
     }
-    p.y = world.height(p.x,p.z);
-    return actor.update(dt, Math.hypot(p.x-startX,p.z-startZ));
+
+    this.landingImpact = 0;
+    this.tookOff = false;
+    this.buffer = Math.max(0, this.buffer - dt);
+    this.coyote = Math.max(0, this.coyote - dt);
+    const groundY = world.height(p.x,p.z);
+    if (this.grounded) this.coyote = COYOTE_TIME;
+    if (this.buffer > 0 && (this.grounded || this.coyote > 0)) {
+      this.vy = JUMP_VELOCITY;
+      this.grounded = false;
+      this.coyote = 0;
+      this.buffer = 0;
+      this.cut = false;
+      this.tookOff = true;
+    }
+    if (!this.grounded) {
+      this.vy -= GRAVITY * dt;
+      this.yOff += this.vy * dt;
+      if (this.yOff <= 0) {
+        this.yOff = 0;
+        this.landingImpact = -this.vy;
+        this.vy = 0;
+        this.grounded = true;
+        this.coyote = COYOTE_TIME;
+      }
+    }
+    p.y = groundY + this.yOff;
+    return actor.update(dt, Math.hypot(p.x-startX,p.z-startZ), {
+      height: this.yOff, vy: this.vy, grounded: this.grounded,
+      landingImpact: this.landingImpact, tookOff: this.tookOff,
+    });
   }
 }

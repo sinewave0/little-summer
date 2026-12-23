@@ -4,13 +4,13 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <meta name="theme-color" content="#86cfe5" />
-    <meta name="description" content="Little Summer — a tiny, sun-soaked 3D world with five secrets to find." />
+    <meta name="description" content="Little Summer — a tiny, sun-soaked 3D world with five secrets to find. Walk, run, and hop through a summer afternoon." />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Little Summer</title>
   </head>
   <body>
     <main id="app">
-      <canvas id="world" tabindex="0" aria-label="Little Summer interactive 3D world. Use WASD or arrow keys to walk, E to interact, and H for photo mode."></canvas>
+      <canvas id="world" tabindex="0" aria-label="Little Summer interactive 3D world. Use WASD or arrow keys to walk, Space to jump, E to interact, Shift to run, and H for photo mode."></canvas>
 
       <div id="loading" class="loading" role="status" aria-live="polite">
         <div class="loading__content">
@@ -50,7 +50,7 @@
         <div class="key-cluster" aria-hidden="true">
           <span class="key key--w">W</span><span class="key">A</span><span class="key">S</span><span class="key">D</span>
         </div>
-        <p><strong>Wander around</strong><span>Drag to look · Scroll to zoom · Shift to run</span></p>
+        <p><strong>Wander around</strong><span>Drag to look · Scroll to zoom · Shift to run · Space to hop</span></p>
       </section>
 
       <button id="interact" class="interact hud" type="button" hidden>
@@ -73,6 +73,7 @@
         <span class="joystick__ring"></span><span id="joystick-knob" class="joystick__knob"></span>
       </div>
       <button id="mobile-run" class="mobile-run hud" type="button" aria-label="Hold to run">RUN</button>
+      <button id="mobile-jump" class="mobile-jump hud" type="button" aria-label="Jump">HOP</button>
       <p class="touch-look hud">Drag the right side to look around</p>
 
       <button id="photo-exit" class="photo-exit" type="button" hidden>Exit photo mode <kbd>H</kbd></button>
@@ -94,6 +95,7 @@
             <div><span class="instruction-icon">WASD</span><p><strong>Take a walk</strong><small>Arrow keys work too. Hold Shift to run.</small></p></div>
             <div><span class="instruction-icon">↔</span><p><strong>Look around</strong><small>Drag the world and scroll to zoom.</small></p></div>
             <div><span class="instruction-icon">E</span><p><strong>Make a discovery</strong><small>Interact when something catches your eye.</small></p></div>
+            <div><span class="instruction-icon">␣</span><p><strong>Hop</strong><small>Tap Space for a little hop, hold it to jump higher.</small></p></div>
           </div>
           <div class="quality-picker">
             <div class="quality-picker__copy">

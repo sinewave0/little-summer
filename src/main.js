@@ -69,6 +69,7 @@ async function boot() {
   loadingProgress(67, 'Opening the windows…');
   await nextPaint();
   const character = new Character(scene);
+  character.reducedMotion = reduceMotion;
   const secrets = createSecrets(scene);
   const audio = new AudioManager();
 
@@ -126,6 +127,8 @@ async function boot() {
   const cameraTarget = new THREE.Vector3();
   const desiredTarget = new THREE.Vector3();
   const desiredCamera = new THREE.Vector3();
+  let baseFov = camera.fov;
+  let landDip = 0;
   const clock = new THREE.Clock();
 
   function applyPixelRatio(value) {
@@ -431,10 +434,14 @@ async function boot() {
     if (event.code === 'KeyH' && !event.repeat) { togglePhotoMode(); return; }
     if (event.code === 'KeyP' && !event.repeat) { capturePostcard(); return; }
     if (anyModalOpen()) return;
-    if ((event.code === 'KeyE' || event.code === 'Space') && !event.repeat) collectNearest();
+    if (event.code === 'KeyE' && !event.repeat) collectNearest();
+    if (event.code === 'Space' && !event.repeat && !photoMode) motion.pressJump();
     keys.add(event.code);
   });
-  window.addEventListener('keyup', event => keys.delete(event.code));
+  window.addEventListener('keyup', event => {
+    if (event.code === 'Space') motion.releaseJump();
+    keys.delete(event.code);
+  });
   window.addEventListener('blur', () => {
     keys.clear();
     endMobileRun();
@@ -547,9 +554,24 @@ async function boot() {
   runButton.addEventListener('pointerup', endMobileRun);
   runButton.addEventListener('pointercancel', endMobileRun);
 
+  const jumpButton = $('#mobile-jump');
+  jumpButton?.addEventListener('pointerdown', event => {
+    event.preventDefault();
+    jumpButton.setPointerCapture(event.pointerId);
+    if (!photoMode && !anyModalOpen()) motion.pressJump();
+    jumpButton.classList.add('is-active');
+  });
+  const endMobileJump = () => {
+    motion.releaseJump();
+    jumpButton?.classList.remove('is-active');
+  };
+  jumpButton?.addEventListener('pointerup', endMobileJump);
+  jumpButton?.addEventListener('pointercancel', endMobileJump);
+
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;
-    camera.fov = camera.aspect < 0.8 ? 64 : 52;
+    baseFov = camera.aspect < 0.8 ? 64 : 52;
+    camera.fov = baseFov + (reduceMotion ? 0 : character.sprint * 3.5);
     camera.updateProjectionMatrix();
     adaptive.maxDpr = Math.min(window.devicePixelRatio || 1, settings.maxPixelRatio);
     adaptive.minDpr = Math.min(settings.tier === 'high' ? 0.75 : 0.65, adaptive.maxDpr);
@@ -566,25 +588,35 @@ async function boot() {
       hideWelcomeHint();
       document.body.classList.add('exploring');
     }
-    if (motion.advance(character, world, dt, photoMode ? 0 : x, photoMode ? 0 : y, yaw, running)) {
-      audio.step(running);
+    const stepped = motion.advance(character, world, dt, photoMode ? 0 : x, photoMode ? 0 : y, yaw, running);
+    if (stepped && motion.grounded) audio.step(running);
+    if (motion.landingImpact > 1 && !reduceMotion) {
+      landDip = Math.min(.16, motion.landingImpact * .022);
     }
   }
 
   let boom = 0;
   function updateCamera(dt, snap = false) {
-    cameraDistance = THREE.MathUtils.lerp(cameraDistance, targetCameraDistance, snap ? 1 : 1 - Math.exp(-dt * 10));
+    cameraDistance = THREE.MathUtils.lerp(cameraDistance, targetCameraDistance, snap ? 1 : 1 - Math.exp(-dt * 12));
     const p = character.group.position;
-    desiredTarget.set(p.x,p.y+1.66,p.z);
-    cameraTarget.lerp(desiredTarget,snap ? 1 : 1-Math.exp(-dt*22));
+    // Look slightly ahead of the run and dip a touch on landing.
+    const lead = reduceMotion ? 0 : .09;
+    landDip = THREE.MathUtils.damp(landDip, 0, 9, dt);
+    desiredTarget.set(p.x + motion.velocity.x * lead, p.y + 1.66 - landDip, p.z + motion.velocity.z * lead);
+    cameraTarget.lerp(desiredTarget,snap ? 1 : 1-Math.exp(-dt*26));
     desiredCamera.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch));
     const distance = cameraDistance + (reduceMotion ? 0 : character.sprint*.58);
     const limit = world.cameraLimit(cameraTarget,desiredCamera,distance);
-    boom = snap || boom > limit ? limit : THREE.MathUtils.damp(boom,limit,10,dt);
+    boom = snap || boom > limit ? limit : THREE.MathUtils.damp(boom,limit,14,dt);
     character.group.visible = boom > 1.05;
     camera.position.copy(cameraTarget).addScaledVector(desiredCamera,boom);
     camera.lookAt(cameraTarget);
     world.sky.position.copy(camera.position);
+    const targetFov = baseFov + (reduceMotion ? 0 : character.sprint * 3.5);
+    if (Math.abs(camera.fov - targetFov) > .01) {
+      camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 8, dt);
+      camera.updateProjectionMatrix();
+    }
   }
 
   function updateNearestSecret() {

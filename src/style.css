@@ -315,7 +315,7 @@ kbd { margin-left: 6px; padding: 2px 5px; border: 1px solid rgba(255,255,255,.4)
 .vignette { background: radial-gradient(circle at 50% 44%, transparent 58%, rgba(42,64,52,.12) 130%); }
 
 
-.joystick, .mobile-run, .touch-look { display: none; }
+.joystick, .mobile-run, .mobile-jump, .touch-look { display: none; }
 
 @media (max-width: 700px) {
   .brand { top: 20px; left: 20px; }
@@ -349,6 +349,8 @@ kbd { margin-left: 6px; padding: 2px 5px; border: 1px solid rgba(255,255,255,.4)
   .joystick__knob { position: absolute; top: 50%; left: 50%; width: 43px; height: 43px; border: 1px solid rgba(255,255,255,.6); border-radius: 50%; background: rgba(255,250,240,.42); box-shadow: 0 4px 16px rgba(42,64,52,.1); transform: translate(-50%,-50%); }
   .mobile-run { position: fixed; z-index: 20; right: 28px; bottom: 30px; display: block; width: 58px; height: 58px; border: 1px solid rgba(255,255,255,.45); border-radius: 50%; background: rgba(255,255,255,.13); color: #fff; font-size: 9px; font-weight: 600; letter-spacing: .08em; backdrop-filter: blur(5px); touch-action: none; }
   .mobile-run.is-active { background: rgba(255,250,240,.38); }
+  .mobile-jump { position: fixed; z-index: 20; right: 28px; bottom: 102px; display: block; width: 58px; height: 58px; border: 1px solid rgba(255,255,255,.45); border-radius: 50%; background: rgba(255,255,255,.13); color: #fff; font-size: 9px; font-weight: 600; letter-spacing: .08em; backdrop-filter: blur(5px); touch-action: none; }
+  .mobile-jump.is-active { background: rgba(255,250,240,.38); }
   .touch-look { position: fixed; z-index: 8; right: 23px; bottom: 100px; display: block; margin: 0; color: rgba(255,255,255,.7); font-size: 8px; text-shadow: 0 1px 5px rgba(0,0,0,.2); pointer-events: none; }
   .interact__key { font-size: 0; }
   .interact { bottom: 150px; }
@@ -366,6 +368,7 @@ body.quality-low .welcome-hint,
 body.quality-low .modal__backdrop,
 body.quality-low .photo-exit,
 body.quality-low .mobile-run,
+body.quality-low .mobile-jump,
 body.quality-low .joystick__ring { backdrop-filter: none; }
 body.quality-low .icon-button,
 body.quality-low .secret-counter { background: rgba(255, 250, 240, .97); }

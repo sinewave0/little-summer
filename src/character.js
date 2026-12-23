@@ -33,6 +33,8 @@ export class Character {
     this.group = joint(scene,0,.095,42);
     this.heading = this.group.rotation.y = Math.PI;
     this.phase = this.weight = this.sprint = this.time = this.bank = 0;
+    this.airBlend = this.spring = this.springV = 0;
+    this.reducedMotion = false;
     const hips = this.hips = joint(this.group,0,.76,0);
     const body = this.body = joint(hips,0,0,0);
     tube(body, cotton,0,.34,0,.247,.29,.58);
@@ -100,32 +102,60 @@ export class Character {
   face(direction,dt) {
     const angle = Math.atan2(direction.x,direction.z)-this.heading;
     const delta = Math.atan2(Math.sin(angle),Math.cos(angle));
-    this.heading += delta*(1-Math.exp(-32*dt));
+    this.heading += delta*(1-Math.exp(-44*dt));
     this.group.rotation.y = this.heading;
-    this.bank = THREE.MathUtils.clamp(-delta*.16,-.17,.17);
+    this.bank = THREE.MathUtils.clamp(-delta*.2,-.22,.22);
   }
 
-  update(dt,distance) {
+  update(dt,distance,air = null) {
     const speed = dt ? distance/dt : 0;
     const smooth = THREE.MathUtils.damp;
     this.time += dt;
+    // Airborne pose blend and the takeoff/landing squash-and-stretch spring.
+    const airborne = air && !air.grounded;
+    this.airBlend = smooth(this.airBlend, airborne ? 1 : 0, 16, dt);
+    if (!this.reducedMotion && air) {
+      if (air.tookOff) this.springV += 2.4;
+      if (air.landingImpact > 0) this.springV -= Math.min(air.landingImpact,7) * .85;
+    }
+    if (dt) {
+      const steps = Math.max(1,Math.ceil(dt/.016)), h = dt/steps;
+      for (let i=0;i<steps;i++) {
+        this.springV += (-150*this.spring - 13*this.springV) * h;
+        this.spring += this.springV * h;
+      }
+      this.spring = THREE.MathUtils.clamp(this.spring,-.3,.25);
+    }
+    const squash = this.reducedMotion ? 0 : this.spring;
+    this.group.scale.set(1-squash*.4, 1+squash, 1-squash*.4);
     this.weight = smooth(this.weight,Math.min(speed/3,1),27,dt);
     this.sprint = smooth(this.sprint,THREE.MathUtils.smoothstep(speed,5.7,10.5),15,dt);
-    const w=this.weight, run=this.sprint;
+    const w=this.weight, run=this.sprint, a=this.airBlend;
     const oldStep = Math.floor(this.phase/Math.PI);
-    this.phase += distance * Math.PI / (1.3 + .79*run);
-    const swing = Math.cos(this.phase)*w;
-    const lift = Math.sin(this.phase)*w;
+    // Feet leave the ground without stepping: freeze the gait while airborne.
+    this.phase += distance * Math.PI / (1.3 + .79*run) * (1-a);
+    const swing = Math.cos(this.phase)*w*(1-a);
+    const lift = Math.sin(this.phase)*w*(1-a);
     for(const {side,arm,elbow,thigh,knee} of this.limbs) {
       const bend = Math.max(0,side*lift)*(.64+run*.72);
       thigh.rotation.x = side*swing*(.63+.29*run)-bend*.46;
       knee.rotation.x = bend+.05*w;
       arm.rotation.x = -side*swing*(.55+run*.35)+run*.27;
       elbow.rotation.x = -.13-w*.23-run*.74;
+      if (a > .001) {
+        // Lead leg reaches, trailing leg kicks back, arms fling out for balance.
+        thigh.rotation.x = THREE.MathUtils.lerp(thigh.rotation.x, side>0 ? -.78 : .4, a);
+        knee.rotation.x = THREE.MathUtils.lerp(knee.rotation.x, side>0 ? 1.05 : .55, a);
+        arm.rotation.x = THREE.MathUtils.lerp(arm.rotation.x, -side*.45, a);
+        arm.rotation.z = side*(.115 + a*.85);
+        elbow.rotation.x = THREE.MathUtils.lerp(elbow.rotation.x, -.45, a);
+      } else {
+        arm.rotation.z = side*.115;
+      }
     }
-    this.hips.position.y = .76 + w*(.04+.055*run)*-Math.cos(this.phase*2);
-    this.body.position.y = .009*Math.sin(this.time*2.7)*(1-w);
-    this.body.rotation.x = w*.075+run*.21;
+    this.hips.position.y = .76 + w*(.04+.055*run)*-Math.cos(this.phase*2) + a*.05;
+    this.body.position.y = .009*Math.sin(this.time*2.7)*(1-w)*(1-a);
+    this.body.rotation.x = w*.075+run*.21 + a*(air && air.vy > 0 ? -.07 : .13);
     this.body.rotation.y = swing*.165;
     this.body.rotation.z = smooth(this.body.rotation.z,this.bank+lift*.046,19,dt);
     this.bank *= Math.exp(-dt*16);

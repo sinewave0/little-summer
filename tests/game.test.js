@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Scene, Vector3 } from 'three';
-import { Motion, WALK, RUN } from '../src/motion.js';
+import { Motion, WALK, RUN, ACCEL_RATE } from '../src/motion.js';
 import { Character } from '../src/character.js';
 import { createWorld } from '../src/world.js';
 import { SECRET_DATA } from '../src/secrets.js';
@@ -55,7 +55,7 @@ test('same acceleration and top speeds at 30, 60 and 120 Hz', () => {
     const actor = new Character(new Scene()), motion = new Motion();
     const speed = run ? RUN : WALK;
     for (let i=0;i<hz;i++) motion.advance(actor,world,1/hz,0,1,0,run);
-    assert.ok(Math.abs(42-actor.group.position.z-speed*(1-1/31))<.001);
+    assert.ok(Math.abs(42-actor.group.position.z-speed*(1-1/ACCEL_RATE))<.001);
     assert.ok(Math.abs(motion.velocity.length()-speed)<.001);
     for(let i=0;i<hz;i++) motion.advance(actor,world,1/hz,0,0,0,false);
     assert.equal(motion.velocity.length(),0);
