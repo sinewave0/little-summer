@@ -1,3 +1,5 @@
+import { Motion } from './motion.js';
+import { bakeShadows, sunPosition } from './light.js';
 import '@fontsource/dm-sans/latin-400.css';
 import '@fontsource/dm-sans/latin-500.css';
 import '@fontsource/dm-sans/latin-600.css';
@@ -30,9 +32,8 @@ function loadingProgress(percent, label) {
 async function boot() {
   const quality = new QualityManager();
   let settings = quality.settings;
-  let maxFps = settings.maxFps;
-  let frameInterval = 1000 / maxFps;
-  let pixelRatio = Math.min(window.devicePixelRatio || 1, settings.pixelRatio);
+  let frameInterval = 1000 / settings.maxFps;
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, settings.pixelRatio);
 
   loadingProgress(8, 'Gathering the sunshine…');
   await nextPaint();
@@ -41,42 +42,27 @@ async function boot() {
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   renderer.setPixelRatio(pixelRatio);
   renderer.setSize(window.innerWidth, window.innerHeight, false);
-  renderer.shadowMap.enabled = settings.shadows;
-  renderer.shadowMap.type = settings.shadowType === 'soft' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
-  renderer.shadowMap.autoUpdate = false;
-  renderer.shadowMap.needsUpdate = true;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMapping = THREE.NoToneMapping;
   document.body.classList.toggle('quality-low', !settings.cssEffects);
   canvas.dataset.tier = settings.tier;
   canvas.dataset.shadows = String(settings.shadows);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x8ed3e6);
-  scene.fog = new THREE.Fog(0x9dd7df, 65, 145);
+  scene.fog = new THREE.Fog(0xaed8e5, 16, 103);
 
   const initialAspect = window.innerWidth / window.innerHeight;
-  const camera = new THREE.PerspectiveCamera(initialAspect < 0.8 ? 64 : 52, initialAspect, 0.1, 180);
-  const hemisphere = new THREE.HemisphereLight(0xfff1d2, 0x668568, 2.15);
+  const camera = new THREE.PerspectiveCamera(initialAspect < 0.8 ? 64 : 52, initialAspect, 0.1, 260);
+  const hemisphere = new THREE.HemisphereLight(0xc1dfff, 0xdaa6a3, 1.88);
   scene.add(hemisphere);
-  const sun = new THREE.DirectionalLight(0xffdfaa, 3.1);
-  sun.position.set(-32, 52, 28);
-  sun.castShadow = settings.shadows;
-  sun.shadow.mapSize.set(settings.shadowMapSize, settings.shadowMapSize);
-  sun.shadow.camera.left = -44;
-  sun.shadow.camera.right = 44;
-  sun.shadow.camera.top = 44;
-  sun.shadow.camera.bottom = -44;
-  sun.shadow.camera.near = 1;
-  sun.shadow.camera.far = 145;
-  sun.shadow.bias = -0.00025;
-  sun.shadow.normalBias = 0.025;
+  const sun = new THREE.DirectionalLight(0xffe3ad, 2.55);
+  sun.position.copy(sunPosition);
   scene.add(sun, sun.target);
 
   loadingProgress(28, 'Planting trees along the road…');
   await nextPaint();
   const world = createWorld(scene);
+  bakeShadows(renderer,world,settings.shadowMapSize);
   canvas.dataset.originalMeshes = String(world.stats.originalCount);
   canvas.dataset.mergedMeshes = String(world.stats.mergedCount);
 
@@ -104,16 +90,16 @@ async function boot() {
   let loaded = false;
   let nearestSecret = null;
   let yaw = 0;
-  let pitch = 0.34;
-  let cameraDistance = 7.5;
-  let targetCameraDistance = 7.5;
+  let pitch = 0.155;
+  let cameraDistance = 6.65;
+  let targetCameraDistance = 6.65;
   let dragging = false;
   let dragPointer = null;
   let lastPointerX = 0;
   let lastPointerY = 0;
   const pointers = new Map();
   let pinchDistance = 0;
-  let stepTimer = 0;
+  const motion = new Motion();
   let toastTimer = null;
   let completionTimer = null;
   let completionPending = false;
@@ -124,10 +110,7 @@ async function boot() {
   let photoMode = false;
   let nextFrameAt = 0;
   let lastRenderedAt = 0;
-  let shadowFrame = 0;
   let hintTimer = null;
-  let lastShadowHeading = character.heading;
-  const lastShadowPosition = character.group.position.clone();
   const adaptive = {
     dpr: pixelRatio,
     minDpr: Math.min(settings.tier === 'high' ? 0.75 : 0.65, Math.min(window.devicePixelRatio || 1, settings.maxPixelRatio)),
@@ -143,9 +126,6 @@ async function boot() {
   const cameraTarget = new THREE.Vector3();
   const desiredTarget = new THREE.Vector3();
   const desiredCamera = new THREE.Vector3();
-  const forward = new THREE.Vector3();
-  const right = new THREE.Vector3();
-  const movement = new THREE.Vector3();
   const clock = new THREE.Clock();
 
   function applyPixelRatio(value) {
@@ -158,8 +138,7 @@ async function boot() {
 
   function applyQuality(nextSettings) {
     settings = nextSettings;
-    maxFps = settings.maxFps;
-    frameInterval = 1000 / maxFps;
+    frameInterval = 1000 / settings.maxFps;
     document.body.classList.toggle('quality-low', !settings.cssEffects);
     canvas.dataset.tier = settings.tier;
     canvas.dataset.shadows = String(settings.shadows);
@@ -172,29 +151,7 @@ async function boot() {
     adaptive.fpsReduced = false;
     applyPixelRatio(Math.min(window.devicePixelRatio || 1, settings.pixelRatio));
 
-    const nextType = settings.shadowType === 'soft' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
-    const nextSize = settings.shadowMapSize;
-    const recompile = renderer.shadowMap.enabled !== settings.shadows
-      || renderer.shadowMap.type !== nextType
-      || sun.castShadow !== settings.shadows;
-    renderer.shadowMap.enabled = settings.shadows;
-    renderer.shadowMap.type = nextType;
-    sun.castShadow = settings.shadows;
-    if (sun.shadow.mapSize.x !== nextSize || sun.shadow.mapSize.y !== nextSize) {
-      sun.shadow.mapSize.set(nextSize, nextSize);
-      if (sun.shadow.map) {
-        sun.shadow.map.dispose();
-        sun.shadow.map = null;
-      }
-    }
-    if (recompile) {
-      scene.traverse(object => {
-        if (!object.material) return;
-        const materials = Array.isArray(object.material) ? object.material : [object.material];
-        for (const material of materials) material.needsUpdate = true;
-      });
-    }
-    renderer.shadowMap.needsUpdate = true;
+    bakeShadows(renderer, world, settings.shadowMapSize);
     lastRenderedAt = 0;
   }
 
@@ -239,6 +196,7 @@ async function boot() {
     closePhotoMode();
     hideWelcomeHint();
     keys.clear();
+    motion.reset();
     joystick.x = joystick.y = 0;
     if (activeModal && activeModal !== id) $(`#${activeModal}`).hidden = true;
     if (id === 'journal-modal') renderJournal();
@@ -281,6 +239,7 @@ async function boot() {
     if (!loaded || anyModalOpen() || photoMode) return;
     keys.clear();
     hideWelcomeHint();
+    motion.reset();
     photoMode = true;
     document.body.classList.add('photo-mode');
     $('#photo-exit').hidden = false;
@@ -370,7 +329,7 @@ async function boot() {
   function maybeShowWelcomeHint() {
     let seen = false;
     try { seen = localStorage.getItem(HINT_KEY) === '1'; } catch { /* Show the hint when storage is unavailable. */ }
-    if (seen) return;
+    if (seen || activeModal || photoMode || character.phase > 0) return;
     const hint = $('#welcome-hint');
     if (!hint) return;
     hint.hidden = false;
@@ -476,7 +435,14 @@ async function boot() {
     keys.add(event.code);
   });
   window.addEventListener('keyup', event => keys.delete(event.code));
-  window.addEventListener('blur', () => { keys.clear(); mobileRunning = false; });
+  window.addEventListener('blur', () => {
+    keys.clear();
+    endMobileRun();
+    resetJoystick({pointerId:joystickPointer});
+    motion.reset();
+    pointers.clear();
+    dragging = false;
+  });
 
   canvas.addEventListener('pointerdown', event => {
     if (!loaded || anyModalOpen() || (event.pointerType === 'mouse' && event.button !== 0)) return;
@@ -593,56 +559,32 @@ async function boot() {
   });
 
   function updatePlayer(dt) {
-    let inputX = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) + joystick.x;
-    let inputY = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) + joystick.y;
-    const inputLength = Math.hypot(inputX, inputY);
-    if (inputLength > 1) { inputX /= inputLength; inputY /= inputLength; }
-    const moving = Math.hypot(inputX, inputY) > 0.08 && !anyModalOpen();
-    const running = moving && (keys.has('ShiftLeft') || keys.has('ShiftRight') || mobileRunning);
-
-    if (moving) {
-      forward.set(-Math.sin(yaw), 0, -Math.cos(yaw));
-      right.set(Math.cos(yaw), 0, -Math.sin(yaw));
-      movement.copy(forward).multiplyScalar(inputY).addScaledVector(right, inputX).normalize();
-      const speed = running ? 7 : 4.1;
-      const dx = movement.x * speed * dt;
-      const dz = movement.z * speed * dt;
-      const px = character.group.position.x;
-      const pz = character.group.position.z;
-      if (world.canMove(px + dx, pz + dz)) {
-        character.group.position.x += dx;
-        character.group.position.z += dz;
-      } else {
-        if (world.canMove(px + dx, pz)) character.group.position.x += dx;
-        if (world.canMove(character.group.position.x, pz + dz)) character.group.position.z += dz;
-      }
-      character.face(movement, dt);
-      stepTimer -= dt;
-      if (stepTimer <= 0) {
-        audio.step(running);
-        stepTimer = running ? 0.25 : 0.38;
-      }
-    } else {
-      stepTimer = 0;
+    const x = Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft')) + joystick.x;
+    const y = Number(keys.has('KeyW') || keys.has('ArrowUp')) - Number(keys.has('KeyS') || keys.has('ArrowDown')) + joystick.y;
+    const running = keys.has('ShiftLeft') || keys.has('ShiftRight') || mobileRunning;
+    if (!photoMode && !character.phase && Math.hypot(x,y) > .08) {
+      hideWelcomeHint();
+      document.body.classList.add('exploring');
     }
-    character.update(dt, moving, running);
+    if (motion.advance(character, world, dt, photoMode ? 0 : x, photoMode ? 0 : y, yaw, running)) {
+      audio.step(running);
+    }
   }
 
+  let boom = 0;
   function updateCamera(dt, snap = false) {
     cameraDistance = THREE.MathUtils.lerp(cameraDistance, targetCameraDistance, snap ? 1 : 1 - Math.exp(-dt * 10));
-    const horizontal = Math.cos(pitch) * cameraDistance;
-    desiredCamera.set(
-      character.group.position.x + Math.sin(yaw) * horizontal,
-      character.group.position.y + 1.2 + Math.sin(pitch) * cameraDistance,
-      character.group.position.z + Math.cos(yaw) * horizontal,
-    );
-    const blend = snap ? 1 : 1 - Math.exp(-dt * 9);
-    camera.position.lerp(desiredCamera, blend);
-    desiredTarget.set(character.group.position.x, character.group.position.y + 1.25, character.group.position.z);
-    cameraTarget.lerp(desiredTarget, blend);
+    const p = character.group.position;
+    desiredTarget.set(p.x,p.y+1.66,p.z);
+    cameraTarget.lerp(desiredTarget,snap ? 1 : 1-Math.exp(-dt*22));
+    desiredCamera.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch));
+    const distance = cameraDistance + (reduceMotion ? 0 : character.sprint*.58);
+    const limit = world.cameraLimit(cameraTarget,desiredCamera,distance);
+    boom = snap || boom > limit ? limit : THREE.MathUtils.damp(boom,limit,10,dt);
+    character.group.visible = boom > 1.05;
+    camera.position.copy(cameraTarget).addScaledVector(desiredCamera,boom);
     camera.lookAt(cameraTarget);
-    sun.target.position.copy(character.group.position);
-    sun.position.set(character.group.position.x - 32, 52, character.group.position.z + 28);
+    world.sky.position.copy(camera.position);
   }
 
   function updateNearestSecret() {
@@ -653,6 +595,7 @@ async function boot() {
       const dx = secret.group.position.x - character.group.position.x;
       const dz = secret.group.position.z - character.group.position.z;
       const distance = Math.hypot(dx, dz);
+      secret.group.visible = distance < 38;
       if (distance < nearestDistance) {
         nearestDistance = distance;
         nearestSecret = secret;
@@ -664,7 +607,8 @@ async function boot() {
   updateCounter();
   syncQualityUI();
   updateCamera(0, true);
-  sun.target.position.copy(character.group.position);
+  updateNearestSecret();
+
   loadingProgress(92, 'Warming up the afternoon light…');
   await nextPaint();
   try { await renderer.compileAsync(scene, camera); } catch { /* Compilation is an optimization; the first render also works. */ }
@@ -686,8 +630,8 @@ async function boot() {
     const delta = now - lastRenderedAt;
     lastRenderedAt = now;
     adaptive.frames++;
-    if (delta > frameInterval * 1.6) adaptive.slow++;
-    else if (delta < frameInterval * 1.35) adaptive.fast++;
+    if (delta > Math.max(frameInterval,1000/60) * 1.6) adaptive.slow++;
+    else if (delta < Math.max(frameInterval,1000/60) * 1.35) adaptive.fast++;
     if (adaptive.frames < 60) return;
     const total = adaptive.frames;
     const slow = adaptive.slow;
@@ -709,6 +653,12 @@ async function boot() {
       adaptive.cooldown = 1;
       return;
     }
+    if (adaptive.fpsReduced && slow === 0 && delta < 36) {
+      adaptive.fpsReduced = false;
+      frameInterval = 1000 / settings.maxFps;
+      adaptive.cooldown = 2;
+      return;
+    }
     if (slow === 0 && fast / total > 0.85 && adaptive.dpr < adaptive.maxDpr - 0.01
       && !adaptive.fpsReduced && !adaptive.upgradeLocked && adaptive.upgrades < 3) {
       applyPixelRatio(Math.min(adaptive.maxDpr, adaptive.dpr + 0.1));
@@ -722,14 +672,14 @@ async function boot() {
     requestAnimationFrame(animate);
     if (document.hidden) return;
     if (now < nextFrameAt - 0.5) return;
-    nextFrameAt = Math.max(nextFrameAt + frameInterval, now - 0.5);
+    nextFrameAt = Math.max(nextFrameAt + frameInterval, now + frameInterval * .5);
     // Modals freeze the scene behind them: no wasted GPU work while reading.
     if (activeModal) {
       clock.getDelta();
       audio.update(elapsed);
       return;
     }
-    const dt = Math.min(clock.getDelta(), 0.05);
+    const dt = Math.min(clock.getDelta(), 0.1);
     elapsed += dt;
     if (loaded) {
       updatePlayer(dt);
@@ -741,19 +691,6 @@ async function boot() {
       updateSecrets(secrets, elapsed);
     }
     audio.update(elapsed);
-
-    // Shadows only re-render when the player moves, or on a slow cadence so
-    // character and secret animation still cast a live shadow.
-    if (settings.shadows) {
-      shadowFrame++;
-      const moved = character.group.position.distanceToSquared(lastShadowPosition) > 0.0004
-        || Math.abs(character.heading - lastShadowHeading) > 0.01;
-      if (moved || shadowFrame % (settings.tier === 'high' ? 2 : 3) === 0) {
-        renderer.shadowMap.needsUpdate = true;
-        lastShadowPosition.copy(character.group.position);
-        lastShadowHeading = character.heading;
-      }
-    }
 
     renderer.render(scene, camera);
     trackPerformance(now);
@@ -786,7 +723,7 @@ async function boot() {
   loaded = true;
   loading.classList.add('is-done');
   setTimeout(() => { loading.hidden = true; }, 700);
-  setTimeout(maybeShowWelcomeHint, 1500);
+  setTimeout(maybeShowWelcomeHint, 5500);
 }
 
 boot().catch(error => {

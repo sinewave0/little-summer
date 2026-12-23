@@ -1,6 +1,6 @@
 # Little Summer
 
-An original, low-poly 3D exploration mini-game inspired by the mood and interaction style of Summer Afternoon. The neighborhood, character, props, sky, and secrets are generated procedurally with Three.js. Fonts are bundled locally, so the game does not need a runtime font or asset CDN.
+Explore Natsumachi, a fictional Japanese neighborhood on a summer afternoon. Walk under a line of lanterns, follow the stepping stones to the pond, or watch the train on the northern viaduct. All scenery, the character and the five discoveries are generated locally with Three.js. Fonts are bundled locally.
 
 ## Run locally
 
@@ -24,13 +24,13 @@ The build uses relative asset paths and is written to `dist/`. Serve it with any
 
 The game picks a quality tier automatically from available memory, CPU cores, pointer type, and pixel density. You can override it in **About → Graphics quality**, or with a URL parameter such as `?quality=low`, `?quality=medium`, or `?quality=high`. Manual choices are saved in the browser.
 
-| Tier | Pixel ratio | Anti-aliasing | Shadows | Notes |
+| Tier | Initial pixel ratio | Anti-aliasing | Ground shadow mask | Frame cap |
 | --- | --- | --- | --- | --- |
-| Low | 1.0× | off | off | No backdrop blur or film grain; built for low-RAM laptops |
-| Medium | 1.15× | off | 1024² PCF | Full effects, lighter shadow map |
-| High | 1.5× (up to 1.75×) | on | 2048² PCF Soft | Default on capable machines |
+| Low | 1.0 | Off | 512 × 512 | 60 |
+| Medium | 1.15 | Off | 1024 × 1024 | 120 |
+| High | 1.5 | On | 2048 × 2048 | 120 |
 
-All tiers share the same adaptive frame-rate governor: if frames run long for several seconds, the pixel ratio steps down (down to 0.65×) and then the frame cap falls from 60 to 30 FPS. Resolution only creeps back up after a long steady stretch, and upgrades lock if they trigger a slowdown. Anti-aliasing is chosen when the renderer starts, so switching to High at runtime applies anti-aliasing on the next visit.
+The pixel ratio is constrained by device density. Slow frames reduce the resolution first, followed by a 30 FPS fallback. The governor can try higher resolution again when frames stabilize. Anti-aliasing changes take effect on the next page load.
 
 ## Controls
 
@@ -47,15 +47,22 @@ All tiers share the same adaptive frame-rate governor: if frames run long for se
 
 Discoveries are saved locally in your browser. Use the secret journal to reset them; resetting requires a second confirmation tap. Ambient movement honors `prefers-reduced-motion`, dialogs have keyboard focus trapping, and rendering/audio pause when the tab is hidden.
 
-## Implementation notes
+## Rendering and movement
 
-- Static meshes are merged by material and shadow settings after the world is built; source geometries are disposed after merging. Dynamic clouds, water, ripples, birds, secrets, and character parts remain independent.
-- Pond ripples are a single instanced mesh and all utility wires are one line-segments mesh, keeping draw calls low.
-- The shadow camera follows the player, keeping shadow resolution concentrated where it is visible. The shadow pass is skipped while the player is idle and only refreshed on a slow cadence for character and secret animation.
-- The render loop is capped at 60 FPS (with a 30 FPS fallback), pauses completely while a modal is open, and stops when the tab is hidden.
-- World collision covers houses, trees, poles, furniture, pond, and outer boundaries.
-- The page defines interactive control buttons with proper `aria-pressed`, focus trapping, and keyboard shortcuts, and respects `prefers-reduced-motion`.
-- Postcards are rendered locally from the WebGL canvas; no image data leaves the browser.
+- Static surfaces are grouped into spatial batches. Vertex colors hold the diffuse lighting. A single overhead projection bakes shadows onto the ground at load time or when the quality tier changes.
+- Each character joint uses a rigid mesh. A small canvas projects the skeleton onto the ground as the character moves. The fixed lighting trades dynamic scenery shadows for lower frame cost.
+- Motion uses exponential acceleration and braking, with short collision steps. Walking tops out at 6.15 units per second, running at 10.5. Actual distance traveled drives stride phase and step sounds.
+- The follow camera checks nearby obstacles before placing the camera. When the available space drops below 1.05 units, the character hides for a close view.
+- Grass animation runs in a vertex shader. Leaves and ripples use instancing. Reduced motion pauses ambient animation and disables the sprint camera pullback.
+- PNG postcards are rendered on the device. No image data leaves the browser.
+
+## Verification
+
+Run `npm test` to check motion across refresh rates, diagonal speed, wall sliding, camera clearance, geometry and a walking route from spawn to every discovery. These tests stub drawing commands and do not require WebGL.
+
+For a local comparison, both builds used the High preset in the same browser. The test held W from spawn and discarded 16 warm-up frames before recording 40 frames, before adaptive resolution could change. Three paired 1920 × 1080 runs averaged 25.0 ms per frame before and 17.6 ms after, about 40 and 57 FPS respectively. Mean draw calls fell from 107 to 64. These short samples are specific to this route, machine and display.
+
+A separate 1600 × 900 measurement wrapped the render call and a synchronous one-pixel WebGL readback with performance.now(). That sample fell from 23.1 ms to 7.6 ms. Readback forces the GPU to finish and changes frame pacing, so this measures render cost separately from gameplay FPS.
 
 ## Fonts
 

@@ -6,7 +6,7 @@ const gold = new THREE.MeshBasicMaterial({ color: 0xffd777, transparent: true, o
 function add(parent, geometry, material, x = 0, y = 0, z = 0) {
   const object = new THREE.Mesh(geometry, material);
   object.position.set(x, y, z);
-  object.castShadow = true;
+  object.castShadow = false;
   object.receiveShadow = true;
   parent.add(object);
   return object;
