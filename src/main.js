@@ -589,7 +589,14 @@ async function boot() {
       document.body.classList.add('exploring');
     }
     const stepped = motion.advance(character, world, dt, photoMode ? 0 : x, photoMode ? 0 : y, yaw, running);
-    if (stepped && motion.grounded) audio.step(running);
+    if (motion.tookOff) audio.jump();
+    if (motion.landingImpact > 0) audio.land(motion.landingImpact);
+    if (stepped && motion.grounded) {
+      const px = character.group.position.x, pz = character.group.position.z;
+      const surface = Math.abs(pz + 8) < 4.51 && Math.abs(px) >= 5.32 ? 'water'
+        : world.height(px, pz) > 0.1 ? 'path' : 'grass';
+      audio.step(running, surface);
+    }
     if (motion.landingImpact > 1 && !reduceMotion) {
       landDip = Math.min(.16, motion.landingImpact * .022);
     }
