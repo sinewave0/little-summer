@@ -1,9 +1,10 @@
 // Fully procedural sound design: every layer is synthesized with WebAudio, so
-// the game downloads no audio files. Ambience = wind through leaves + cicadas,
-// plus scheduled birdsong. Footsteps follow the Summer Afternoon model: a soft
-// stride bed plus alternating footfalls whose level rises with the square of
-// speed and drops to silence while airborne. One-shot layers cover jumps,
-// landings and UI.
+// the game downloads no audio files. Ambience is intentionally all upper-mid
+// and high: cicadas, a light leaf rustle and occasional birdsong, plus soft
+// pond lapping near the water. There is no broadband wind or low rumble bed,
+// so nothing reads as a distant train or engine. Footsteps follow the Summer
+// Afternoon model: a soft stride bed plus alternating footfalls whose level
+// rises with the square of speed and drops to silence while airborne.
 export class AudioManager {
   constructor() {
     this.context = null;
@@ -11,7 +12,6 @@ export class AudioManager {
     this.enabled = false;
     this.nextBird = 0;
     this.noise = null;
-    this.pink = null;
     this.pond = null;
     this.pondLevel = 0;
     this.duckLevel = 1;
@@ -37,32 +37,20 @@ export class AudioManager {
       glue.attack.value = 0.01;
       glue.release.value = 0.24;
       this.master.connect(this.duckGain).connect(glue).connect(this.context.destination);
-      this.noise = this.makeNoise(false);
-      this.pink = this.makeNoise(true);
+      this.noise = this.makeNoise();
       this.createAmbience();
     }
     if (this.context.state === 'suspended') this.context.resume();
     return true;
   }
 
-  makeNoise(pinkish) {
+  makeNoise() {
+    // Flat white noise only. Band-limited at every use site so no layer carries
+    // low-frequency rumble.
     const length = this.context.sampleRate * 3;
     const buffer = this.context.createBuffer(1, length, this.context.sampleRate);
     const data = buffer.getChannelData(0);
-    let last = 0, b0 = 0, b1 = 0, b2 = 0;
-    for (let i = 0; i < length; i++) {
-      const white = Math.random() * 2 - 1;
-      if (pinkish) {
-        // Paul Kellet's pink-noise approximation: warm, leafy, no hiss edge.
-        b0 = 0.997*b0 + white*0.029591;
-        b1 = 0.985*b1 + white*0.032534;
-        b2 = 0.95*b2 + white*0.048056;
-        last = (b0 + b1 + b2 + white*0.05) * 0.35;
-      } else {
-        last = white;
-      }
-      data[i] = last;
-    }
+    for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
     return buffer;
   }
 
@@ -95,20 +83,21 @@ export class AudioManager {
   }
 
   createAmbience() {
-    // Wind in the leaves: pink noise swelling slowly, filter breathing with it.
-    const wind = this.loop(this.pink, 'bandpass', 720, 0.55, 0.115);
-    this.lfo(0.07, 0.05, wind.gain.gain);
-    this.lfo(0.05, 200, wind.filter.frequency);
-    this.lfo(0.13, 0.018, wind.gain.gain);
     // Cicadas: two bright bands with a fast tremolo so they shimmer, not buzz.
-    const cicada = this.loop(this.noise, 'bandpass', 4800, 1.4, 0.045);
-    this.lfo(12, 0.028, cicada.gain.gain);
-    this.lfo(0.11, 0.016, cicada.gain.gain);
-    const cicada2 = this.loop(this.noise, 'bandpass', 6300, 2.2, 0.018);
-    this.lfo(0.09, 0.009, cicada2.gain.gain);
-    this.lfo(9.5, 0.008, cicada2.gain.gain);
+    const cicada = this.loop(this.noise, 'bandpass', 4800, 1.4, 0.04);
+    this.lfo(12, 0.024, cicada.gain.gain);
+    this.lfo(0.11, 0.014, cicada.gain.gain);
+    const cicada2 = this.loop(this.noise, 'bandpass', 6300, 2.2, 0.016);
+    this.lfo(0.09, 0.008, cicada2.gain.gain);
+    this.lfo(9.5, 0.007, cicada2.gain.gain);
+    // A whisper of leaves in the high mids: airy, never a broadband whoosh.
+    const leaves = this.loop(this.noise, 'bandpass', 2600, 0.8, 0.018);
+    this.lfo(0.11, 0.007, leaves.gain.gain);
+    this.lfo(0.37, 0.005, leaves.gain.gain);
+    const air = this.loop(this.noise, 'highpass', 3200, 0.5, 0.01);
+    this.lfo(0.06, 0.004, air.gain.gain);
     // Soft stride bed: follows walking speed and fades out in the air.
-    const stride = this.loop(this.pink, 'bandpass', 860, 0.5, 0, this.master);
+    const stride = this.loop(this.noise, 'bandpass', 1400, 0.6, 0, this.master);
     this.stride = stride.gain;
     // Pond-side lapping, mixed in by proximity (see setEnvironment). Kept in
     // the upper mids so it reads as small ripples, never as a low rumble.
@@ -116,11 +105,11 @@ export class AudioManager {
     pond.gain.value = this.pondLevel;
     pond.connect(this.master);
     this.pond = pond;
-    const lap = this.loop(this.pink, 'bandpass', 560, 0.6, 0.075, pond);
-    this.lfo(0.23, 0.035, lap.gain.gain);
-    const lap2 = this.loop(this.pink, 'bandpass', 980, 0.9, 0.035, pond);
-    this.lfo(0.31, 0.018, lap2.gain.gain);
-    const glints = this.loop(this.noise, 'bandpass', 2600, 2.2, 0.008, pond);
+    const lap = this.loop(this.noise, 'bandpass', 760, 0.75, 0.05, pond);
+    this.lfo(0.23, 0.024, lap.gain.gain);
+    const lap2 = this.loop(this.noise, 'bandpass', 1280, 0.95, 0.024, pond);
+    this.lfo(0.31, 0.012, lap2.gain.gain);
+    const glints = this.loop(this.noise, 'bandpass', 2800, 2.2, 0.007, pond);
     this.lfo(0.47, 0.003, glints.gain.gain);
   }
 
