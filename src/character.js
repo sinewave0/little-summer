@@ -34,6 +34,8 @@ export class Character {
     this.heading = this.group.rotation.y = Math.PI;
     this.phase = this.weight = this.sprint = this.time = this.bank = 0;
     this.airBlend = this.spring = this.springV = 0;
+    this.idleTime = 0;
+    this.bored = 0;
     this.reducedMotion = false;
     const hips = this.hips = joint(this.group,0,.76,0);
     const body = this.body = joint(hips,0,0,0);
@@ -111,6 +113,10 @@ export class Character {
     const speed = dt ? distance/dt : 0;
     const smooth = THREE.MathUtils.damp;
     this.time += dt;
+    // After a long quiet spell the idle fidgets give way to a bored look-around.
+    const still = speed < .05;
+    this.idleTime = still && dt ? this.idleTime + dt : 0;
+    this.bored = smooth(this.bored, this.idleTime > 60 ? 1 : 0, 2.5, dt);
     // Airborne pose blend and the takeoff/landing squash-and-stretch spring.
     const airborne = air && !air.grounded;
     this.airBlend = smooth(this.airBlend, airborne ? 1 : 0, 16, dt);
@@ -161,6 +167,20 @@ export class Character {
     this.bank *= Math.exp(-dt*16);
     this.head.rotation.x = -.7*this.body.rotation.x+.025*lift;
     this.head.rotation.y = -.72*this.body.rotation.y+.11*Math.sin(this.time*1.4)*(1-w);
+    if (this.bored > .001 && !a) {
+      const b = this.bored * (1-w);
+      // Glance around, shift the weight, and tap one toe while waiting.
+      this.head.rotation.y += (Math.sin(this.time*.42)*.62+Math.sin(this.time*.19+1.2)*.24)*b*.62;
+      this.head.rotation.x += (Math.sin(this.time*.31)*.06-.05)*b;
+      this.body.rotation.z += Math.sin(this.time*.55)*.045*b;
+      this.body.position.x = Math.sin(this.time*.55)*.035*b;
+      const tap = Math.max(0,Math.sin(this.time*8.5))*.15*b;
+      const tapping = this.limbs.find(limb=>limb.side===1);
+      tapping.knee.rotation.x += tap;
+      tapping.thigh.rotation.x -= tap*.35;
+    } else {
+      this.body.position.x = 0;
+    }
     if (!dt || w>.001 || this.shadowHeight !== this.group.position.y) this.updateShadow();
     this.shadowHeight = this.group.position.y;
     return Math.floor(this.phase/Math.PI)!==oldStep;

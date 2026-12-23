@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
-// Single meadow buffer. Blade tips bend in a travelling wave, roots stay fixed.
+// Single meadow buffer. Blade tips bend in a travelling wave, roots stay fixed,
+// and blades lean away from the player as they walk through.
 export function breeze(scene,random) {
   const pos=[], colors=[], tips=[];
   const green=[0x739844,0x749f42,0xe4dc6c,0x639446].map(c=>new THREE.Color(c));
@@ -22,11 +23,18 @@ export function breeze(scene,random) {
   geometry.setAttribute('tip',new THREE.Float32BufferAttribute(tips,1));
   const grass=new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide});
   const time={value:0};
+  const playerPos={value:new THREE.Vector3(0,-999,0)};
+  const playerPush={value:0};
   grass.onBeforeCompile=shader=>{
     shader.uniforms.breeze=time;
-    shader.vertexShader='uniform float breeze; attribute float tip;\n'+shader.vertexShader.replace(
+    shader.uniforms.playerPos=playerPos;
+    shader.uniforms.playerPush=playerPush;
+    shader.vertexShader='uniform float breeze; uniform vec3 playerPos; uniform float playerPush; attribute float tip;\n'+shader.vertexShader.replace(
       '#include <begin_vertex>',
       `vec3 transformed=position;
+       vec2 away=position.xz-playerPos.xz;
+       float reach=1.0-smoothstep(0.35,2.6,length(away));
+       transformed.xz+=normalize(away+vec2(1e-4))*tip*reach*playerPush*0.62;
        transformed.x+=tip*.3*sin(position.z*.4+position.x*.74+breeze*2.6);`
     );
   };
@@ -38,8 +46,12 @@ export function breeze(scene,random) {
   const seeds=Array.from({length:leaves.count},()=>[random()*20,random()*125,random()*7]);
   leaves.frustumCulled=false;
   scene.add(leaves);
-  function update(t) {
+  function update(t,player=null) {
     time.value=t;
+    if (player) {
+      playerPos.value.set(player.x,0,player.z);
+      playerPush.value=player.speed??0;
+    }
     seeds.forEach(([x,z,h],i)=>{
       const age=(t*.105+h)%1;
       dummy.position.set(x-11+age*4+Math.sin(t+i),6.8*(1-age),z-63+Math.sin(2*age+i));
@@ -50,6 +62,7 @@ export function breeze(scene,random) {
     });
     leaves.instanceMatrix.needsUpdate=true;
   }
+  update.setPlayer=(x,z,speed)=>{ playerPos.value.set(x,0,z); playerPush.value=speed; };
   update(0);
   return update;
 }

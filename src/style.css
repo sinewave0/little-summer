@@ -77,6 +77,7 @@ button:focus-visible { outline: 3px solid rgba(244, 185, 79, 0.9); outline-offse
 #loading-label { margin: 14px 0 0; color: #899184; font-size: 11px; letter-spacing: .04em; }
 
 .hud { transition: opacity .45s ease, transform .45s ease; }
+body.is-intro .hud { opacity: 0; }
 body.photo-mode .hud { opacity: 0; pointer-events: none; }
 
 .brand {

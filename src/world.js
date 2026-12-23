@@ -225,6 +225,39 @@ function createPond(scene, colliders) {
   placeRipples(0);
   scene.add(ripples);
 
+  // Sun glints drifting across the pond surface.
+  const glintMaterial = new THREE.MeshBasicMaterial({ color: 0xfffbe6, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide });
+  const glintGeometry = new THREE.PlaneGeometry(0.55, 0.1);
+  const glintCount = 24;
+  const glints = new THREE.InstancedMesh(glintGeometry, glintMaterial, glintCount);
+  glints.castShadow = false;
+  glints.receiveShadow = false;
+  glints.frustumCulled = false;
+  glints.userData.dynamic = true;
+  const glintData = Array.from({ length: glintCount }, () => ({
+    x: cx + range(-rx * 0.78, rx * 0.78), z: cz + range(-rz * 0.72, rz * 0.72),
+    phase: range(0, Math.PI * 2), speed: range(0.55, 1.35),
+  }));
+  const glintDummy = new THREE.Object3D();
+  function placeGlints(time) {
+    for (let i = 0; i < glintCount; i++) {
+      const data = glintData[i];
+      const twinkle = Math.max(0, Math.sin(time * data.speed * 1.6 + data.phase * 3));
+      glintDummy.position.set(
+        data.x + Math.sin(time * 0.25 + data.phase) * 0.9,
+        0.086,
+        data.z + Math.cos(time * 0.21 + data.phase) * 0.5,
+      );
+      glintDummy.rotation.set(-Math.PI / 2, 0, time * 0.2 * data.speed + data.phase);
+      glintDummy.scale.set(0.25 + twinkle * 1.15, 0.45 + twinkle * 0.55, 1);
+      glintDummy.updateMatrix();
+      glints.setMatrixAt(i, glintDummy.matrix);
+    }
+    glints.instanceMatrix.needsUpdate = true;
+  }
+  placeGlints(0);
+  scene.add(glints);
+
   for (let i = 0; i < 19; i++) {
     const a = (i / 19) * Math.PI * 2 + range(-0.08, 0.08);
     const stone = mesh(new THREE.DodecahedronGeometry(range(0.25, 0.55), 0), MAT.stone,
@@ -242,7 +275,7 @@ function createPond(scene, colliders) {
     reed.rotation.z = range(-0.15, 0.15);
     scene.add(reed);
   }
-  return { water, ripples, placeRipples };
+  return { water, ripples, placeRipples, placeGlints };
 }
 
 function createUtilityPoles(scene, colliders) {
@@ -301,23 +334,59 @@ function createFlowers(scene) {
 }
 
 function createBirds(scene) {
-  const birds = [];
+  // A small flock of instanced gull-like silhouettes. Wing tips flap in the
+  // vertex shader, so the whole flock is one draw call and zero CPU geometry work.
+  const count = 14;
+  const positions = new Float32Array([
+    0, 0, .24, -.72, 0, -.02, -.16, 0, -.15,
+    0, 0, .24, .16, 0, -.15, .72, 0, -.02,
+  ]);
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute([
-    -0.65, 0, 0, 0, 0.18, 0, 0, 0.18, 0, 0.65, 0, 0,
-  ], 3));
-  const birdMaterial = new THREE.LineBasicMaterial({ color: 0x526c67, transparent: true, opacity: 0.65 });
-  for (let i = 0; i < 6; i++) {
-    const group = new THREE.Group();
-    group.add(new THREE.LineSegments(geometry, birdMaterial));
-    group.userData.origin = new THREE.Vector3(-35 + i * 12, 20 + range(-3, 5), -55 - range(0, 22));
-    group.userData.dynamic = true;
-    group.position.copy(group.userData.origin);
-    group.scale.setScalar(range(0.7, 1.2));
-    scene.add(group);
-    birds.push(group);
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const flapTime = { value: 0 };
+  const birdMaterial = new THREE.MeshBasicMaterial({ color: 0x4c6660, transparent: true, opacity: 0.78, side: THREE.DoubleSide });
+  birdMaterial.onBeforeCompile = shader => {
+    shader.uniforms.uTime = flapTime;
+    shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `vec3 transformed = vec3( position );
+       float phase = instanceMatrix[3].x * 1.7 + instanceMatrix[3].z * 0.9;
+       transformed.y += sin( uTime * 6.5 + phase ) * abs( transformed.x ) * 0.85 + abs( transformed.x ) * 0.1;`
+    );
+  };
+  const birds = new THREE.InstancedMesh(geometry, birdMaterial, count);
+  birds.name = 'birds';
+  birds.frustumCulled = false;
+  const paths = [];
+  for (let i = 0; i < count; i++) {
+    paths.push({
+      cx: -14 + range(-18, 18), cz: -34 + range(-16, 16),
+      ax: range(22, 42), az: range(14, 28),
+      y: range(15, 27),
+      speed: range(0.045, 0.085) * (i % 2 ? 1 : -1),
+      phase: range(0, Math.PI * 2), wobble: range(0.7, 1.6),
+      scale: range(0.8, 1.3),
+    });
   }
-  return birds;
+  scene.add(birds);
+  const dummy = new THREE.Object3D();
+  return function placeBirds(time) {
+    flapTime.value = time;
+    for (let i = 0; i < count; i++) {
+      const p = paths[i];
+      const a = time * p.speed + p.phase;
+      const x = p.cx + Math.cos(a) * p.ax;
+      const z = p.cz + Math.sin(a) * p.az;
+      const tx = -Math.sin(a) * p.ax * p.speed;
+      const tz = Math.cos(a) * p.az * p.speed;
+      dummy.position.set(x, p.y + Math.sin(time * 0.6 + p.phase) * p.wobble, z);
+      dummy.rotation.set(0, Math.atan2(tx, tz), Math.sin(a * 2 + p.phase) * 0.18);
+      dummy.scale.setScalar(p.scale);
+      dummy.updateMatrix();
+      birds.setMatrixAt(i, dummy.matrix);
+    }
+    birds.instanceMatrix.needsUpdate = true;
+  };
 }
 
 function mergeStaticWorld(root) {
@@ -479,17 +548,13 @@ export function createWorld(scene) {
     return true;
   }
 
-  function update(dt, time = 0) {
+  function update(dt, time = 0, player = null) {
     train(time);
-    wind(time);
+    wind(time, player);
+    birds(time);
     pond.placeRipples(time);
+    pond.placeGlints(time);
     pond.water.material.opacity = 0.94 + Math.sin(time * 0.8) * 0.025;
-    for (let i = 0; i < birds.length; i++) {
-      const bird = birds[i];
-      bird.position.x = bird.userData.origin.x + Math.sin(time * 0.09 + i) * 14;
-      bird.position.y = bird.userData.origin.y + Math.sin(time * 0.7 + i * 2) * 0.8;
-      bird.scale.y = 0.75 + Math.sin(time * 6 + i) * 0.3;
-    }
   }
 
   function height(x,z) {

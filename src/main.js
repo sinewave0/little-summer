@@ -1,4 +1,4 @@
-import { Motion } from './motion.js';
+import { Motion, RUN } from './motion.js';
 import { bakeShadows, sunPosition } from './light.js';
 import '@fontsource/dm-sans/latin-400.css';
 import '@fontsource/dm-sans/latin-500.css';
@@ -23,6 +23,9 @@ const toast = $('#toast');
 const STORAGE_KEY = 'little-summer.discoveries.v1';
 const HINT_KEY = 'little-summer.hint.v1';
 const nextPaint = () => new Promise(resolve => requestAnimationFrame(resolve));
+const angleDelta = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
+const INTRO_DURATION = 5.5;
 
 function loadingProgress(percent, label) {
   loadingBar.style.width = `${percent}%`;
@@ -112,6 +115,13 @@ async function boot() {
   let nextFrameAt = 0;
   let lastRenderedAt = 0;
   let hintTimer = null;
+  let elapsed = 0;
+  let introTime = 0;
+  let introActive = !reduceMotion;
+  let manualLookAt = -10;
+  let cameraSway = 0;
+  let padJumpHeld = false;
+  const gamepad = { x: 0, y: 0, run: false };
   const adaptive = {
     dpr: pixelRatio,
     minDpr: Math.min(settings.tier === 'high' ? 0.75 : 0.65, Math.min(window.devicePixelRatio || 1, settings.maxPixelRatio)),
@@ -207,6 +217,7 @@ async function boot() {
     activeModal = id;
     $(`#${id}`).hidden = false;
     interactButton.hidden = true;
+    audio.duck(true);
     audio.click();
     const close = $(`#${id} .modal__close`) || $(`#${id} .primary-button`);
     close?.focus();
@@ -217,6 +228,7 @@ async function boot() {
     if (!modal || modal.hidden) return;
     modal.hidden = true;
     if (activeModal === id) activeModal = null;
+    audio.duck(photoMode);
     clock.getDelta();
     lastRenderedAt = 0;
     audio.click();
@@ -248,6 +260,7 @@ async function boot() {
     $('#photo-exit').hidden = false;
     $('.photo-tools').hidden = false;
     $('#photo-status').textContent = '';
+    audio.duck(true);
     audio.click();
   }
 
@@ -257,6 +270,7 @@ async function boot() {
     document.body.classList.remove('photo-mode');
     $('#photo-exit').hidden = true;
     $('.photo-tools').hidden = true;
+    audio.duck(anyModalOpen());
   }
 
   function togglePhotoMode() {
@@ -465,6 +479,7 @@ async function boot() {
     dragPointer = event.pointerId;
     lastPointerX = event.clientX;
     lastPointerY = event.clientY;
+    manualLookAt = elapsed;
     canvas.setPointerCapture(event.pointerId);
   });
   canvas.addEventListener('pointermove', event => {
@@ -483,6 +498,7 @@ async function boot() {
     lastPointerY = event.clientY;
     yaw -= dx * 0.005;
     pitch = THREE.MathUtils.clamp(pitch + dy * 0.0035, 0.08, 0.85);
+    manualLookAt = elapsed;
   });
   function endDrag(event) {
     pointers.delete(event.pointerId);
@@ -505,6 +521,7 @@ async function boot() {
   canvas.addEventListener('wheel', event => {
     event.preventDefault();
     targetCameraDistance = THREE.MathUtils.clamp(targetCameraDistance + event.deltaY * 0.008, 4.2, 13);
+    manualLookAt = elapsed;
   }, { passive: false });
 
   const joystickElement = $('#joystick');
@@ -580,10 +597,42 @@ async function boot() {
     renderer.setSize(window.innerWidth, window.innerHeight, false);
   });
 
+  function pollGamepad(dt) {
+    let pad = null;
+    if (typeof navigator !== 'undefined' && navigator.getGamepads) {
+      const pads = navigator.getGamepads();
+      pad = pads && pads[0];
+    }
+    if (!pad || activeModal || photoMode || !loaded) {
+      gamepad.x = gamepad.y = 0;
+      gamepad.run = false;
+      if (padJumpHeld) {
+        padJumpHeld = false;
+        motion.releaseJump();
+      }
+      return;
+    }
+    const dead = value => Math.abs(value) < 0.18 ? 0 : (value - Math.sign(value) * 0.18) / 0.82;
+    gamepad.x = dead(pad.axes[0] || 0);
+    gamepad.y = -dead(pad.axes[1] || 0);
+    const pressed = index => !!(pad.buttons[index] && pad.buttons[index].pressed);
+    const jump = pressed(0);
+    if (jump && !padJumpHeld) motion.pressJump();
+    if (!jump && padJumpHeld) motion.releaseJump();
+    padJumpHeld = jump;
+    gamepad.run = pressed(7) || pressed(5);
+    const lookX = dead(pad.axes[2] || 0), lookY = dead(pad.axes[3] || 0);
+    if (lookX || lookY) {
+      yaw -= lookX * dt * 2.4;
+      pitch = THREE.MathUtils.clamp(pitch + lookY * dt * 1.6, 0.08, 0.85);
+      manualLookAt = elapsed;
+    }
+  }
+
   function updatePlayer(dt) {
-    const x = Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft')) + joystick.x;
-    const y = Number(keys.has('KeyW') || keys.has('ArrowUp')) - Number(keys.has('KeyS') || keys.has('ArrowDown')) + joystick.y;
-    const running = keys.has('ShiftLeft') || keys.has('ShiftRight') || mobileRunning;
+    const x = Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft')) + joystick.x + gamepad.x;
+    const y = Number(keys.has('KeyW') || keys.has('ArrowUp')) - Number(keys.has('KeyS') || keys.has('ArrowDown')) + joystick.y + gamepad.y;
+    const running = keys.has('ShiftLeft') || keys.has('ShiftRight') || mobileRunning || gamepad.run;
     if (!photoMode && !character.phase && Math.hypot(x,y) > .08) {
       hideWelcomeHint();
       document.body.classList.add('exploring');
@@ -606,24 +655,55 @@ async function boot() {
   function updateCamera(dt, snap = false) {
     cameraDistance = THREE.MathUtils.lerp(cameraDistance, targetCameraDistance, snap ? 1 : 1 - Math.exp(-dt * 12));
     const p = character.group.position;
+    // The camera eases back behind the character after a quiet spell of manual
+    // orbiting, catching up fastest when the run points back toward the viewer.
+    if (loaded && !photoMode && !reduceMotion && !dragging && pointers.size === 0
+      && elapsed - manualLookAt > 1.6 && dt > 0) {
+      const speedFactor = THREE.MathUtils.clamp(motion.velocity.length() / RUN, 0, 1);
+      if (speedFactor > .05) {
+        const facingX = Math.sin(character.heading), facingZ = Math.cos(character.heading);
+        const camX = Math.sin(yaw), camZ = Math.cos(yaw);
+        const toward = THREE.MathUtils.clamp(-(facingX * camX + facingZ * camZ), 0, 1);
+        if (toward > .001) {
+          const blend = 1 - Math.exp(-dt * 1.8 * toward * speedFactor);
+          yaw += angleDelta(yaw, character.heading + Math.PI) * blend;
+        }
+      }
+    }
     // Look slightly ahead of the run and dip a touch on landing.
-    const lead = reduceMotion ? 0 : .09;
+    const lead = reduceMotion ? 0 : .12;
     landDip = THREE.MathUtils.damp(landDip, 0, 9, dt);
     desiredTarget.set(p.x + motion.velocity.x * lead, p.y + 1.66 - landDip, p.z + motion.velocity.z * lead);
     cameraTarget.lerp(desiredTarget,snap ? 1 : 1-Math.exp(-dt*26));
-    desiredCamera.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch));
-    const distance = cameraDistance + (reduceMotion ? 0 : character.sprint*.58);
+    // Slow organic sway so the frame breathes like a hand-held camera.
+    let swayYaw = 0, swayPitch = 0;
+    if (!reduceMotion && loaded && !photoMode && dt > 0) {
+      cameraSway += dt;
+      const amp = 1 + character.sprint * .9;
+      swayYaw = (Math.sin(cameraSway * .55 + 1.2) * .0055 + Math.sin(cameraSway * 1.31 + 4.1) * .0025) * amp;
+      swayPitch = (Math.sin(cameraSway * .47 + .3) * .0035 + Math.sin(cameraSway * .9 + 2.2) * .0015) * amp;
+    }
+    // Opening reveal: the view settles in from a little higher and further back.
+    const introT = introActive ? THREE.MathUtils.clamp(introTime / INTRO_DURATION, 0, 1) : 1;
+    const introEase = introActive ? easeOutCubic(introT) : 1;
+    const introZoom = (1 - introEase) * 10;
+    const introLift = (1 - introEase) * .16;
+    const camYaw = yaw + swayYaw;
+    const camPitch = THREE.MathUtils.clamp(pitch + swayPitch + introLift, 0.06, 0.92);
+    desiredCamera.set(Math.sin(camYaw)*Math.cos(camPitch),Math.sin(camPitch),Math.cos(camYaw)*Math.cos(camPitch));
+    const distance = cameraDistance + (reduceMotion ? 0 : character.sprint*.58) + introZoom;
     const limit = world.cameraLimit(cameraTarget,desiredCamera,distance);
     boom = snap || boom > limit ? limit : THREE.MathUtils.damp(boom,limit,14,dt);
     character.group.visible = boom > 1.05;
     camera.position.copy(cameraTarget).addScaledVector(desiredCamera,boom);
     camera.lookAt(cameraTarget);
     world.sky.position.copy(camera.position);
-    const targetFov = baseFov + (reduceMotion ? 0 : character.sprint * 3.5);
+    const targetFov = baseFov + (reduceMotion ? 0 : character.sprint * 3.5) + (1 - introEase) * 5;
     if (Math.abs(camera.fov - targetFov) > .01) {
       camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 8, dt);
       camera.updateProjectionMatrix();
     }
+    if (introActive && introT >= 1) introActive = false;
   }
 
   function updateNearestSecret() {
@@ -706,7 +786,6 @@ async function boot() {
     }
   }
 
-  let elapsed = 0;
   function animate(now) {
     requestAnimationFrame(animate);
     if (document.hidden) return;
@@ -720,15 +799,19 @@ async function boot() {
     }
     const dt = Math.min(clock.getDelta(), 0.1);
     elapsed += dt;
+    if (loaded && introActive) introTime += dt;
     if (loaded) {
+      pollGamepad(dt);
       updatePlayer(dt);
       updateCamera(dt);
       updateNearestSecret();
     }
     if (!reduceMotion) {
-      world.update(dt, elapsed);
+      const p = character.group.position;
+      world.update(dt, elapsed, { x: p.x, z: p.z, speed: motion.velocity.length() });
       updateSecrets(secrets, elapsed);
     }
+    if (loaded) audio.setEnvironment(character.group.position.x, character.group.position.z);
     audio.update(elapsed);
 
     renderer.render(scene, camera);
@@ -760,6 +843,12 @@ async function boot() {
   canvas.addEventListener('webglcontextrestored', () => window.location.reload());
 
   loaded = true;
+  introTime = 0;
+  introActive = !reduceMotion;
+  if (introActive) {
+    document.body.classList.add('is-intro');
+    setTimeout(() => document.body.classList.remove('is-intro'), 1000);
+  }
   loading.classList.add('is-done');
   setTimeout(() => { loading.hidden = true; }, 700);
   setTimeout(maybeShowWelcomeHint, 5500);

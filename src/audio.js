@@ -10,6 +10,9 @@ export class AudioManager {
     this.nextBird = 0;
     this.noise = null;
     this.pink = null;
+    this.pond = null;
+    this.pondLevel = 0;
+    this.duckLevel = 1;
   }
 
   ensure() {
@@ -20,12 +23,16 @@ export class AudioManager {
       // A gentle compressor glues the layers and stops footsteps clipping.
       this.master = this.context.createGain();
       this.master.gain.value = 0;
+      // A separate bus lets menus and photo mode duck the ambience without
+      // touching the user's chosen master level.
+      this.duckGain = this.context.createGain();
+      this.duckGain.gain.value = this.duckLevel;
       const glue = this.context.createDynamicsCompressor();
       glue.threshold.value = -18;
       glue.ratio.value = 4;
       glue.attack.value = 0.01;
       glue.release.value = 0.24;
-      this.master.connect(glue).connect(this.context.destination);
+      this.master.connect(this.duckGain).connect(glue).connect(this.context.destination);
       this.noise = this.makeNoise(false);
       this.pink = this.makeNoise(true);
       this.createAmbience();
@@ -55,7 +62,7 @@ export class AudioManager {
     return buffer;
   }
 
-  loop(buffer, type, frequency, q, gainValue) {
+  loop(buffer, type, frequency, q, gainValue, destination = this.master) {
     const ctx = this.context;
     const source = ctx.createBufferSource();
     source.buffer = buffer;
@@ -67,7 +74,7 @@ export class AudioManager {
     filter.Q.value = q;
     const gain = ctx.createGain();
     gain.gain.value = gainValue;
-    source.connect(filter).connect(gain).connect(this.master);
+    source.connect(filter).connect(gain).connect(destination);
     source.start();
     return { filter, gain };
   }
@@ -98,6 +105,38 @@ export class AudioManager {
     this.lfo(9.5, 0.008, cicada2.gain.gain);
     // A low, distant hush underneath everything.
     this.loop(this.pink, 'lowpass', 240, 0.4, 0.05);
+    // Pond-side lapping, mixed in by proximity (see setEnvironment).
+    const pond = this.context.createGain();
+    pond.gain.value = this.pondLevel;
+    pond.connect(this.master);
+    this.pond = pond;
+    const lap = this.loop(this.pink, 'lowpass', 380, 0.7, 0.12, pond);
+    this.lfo(0.23, 0.05, lap.gain.gain);
+    const lap2 = this.loop(this.pink, 'bandpass', 820, 0.9, 0.045, pond);
+    this.lfo(0.31, 0.022, lap2.gain.gain);
+    const glints = this.loop(this.noise, 'bandpass', 2400, 2.4, 0.01, pond);
+    this.lfo(0.47, 0.004, glints.gain.gain);
+  }
+
+  // Blend the pond lapping layer by distance from the water at (34, -28).
+  // Works before the audio context exists; the first toggle picks up the level.
+  setEnvironment(x, z) {
+    const distance = Math.hypot(x - 34, z + 28);
+    const t = Math.min(1, Math.max(0, (distance - 9) / 22));
+    const level = 1 - t * t * (3 - 2 * t);
+    if (Math.abs(level - this.pondLevel) < 0.008) return;
+    this.pondLevel = level;
+    if (this.pond && this.context) {
+      this.pond.gain.setTargetAtTime(level, this.context.currentTime, 0.6);
+    }
+  }
+
+  // Menus and photo mode duck the ambience; pass true to duck, false to restore.
+  duck(on = false) {
+    this.duckLevel = on ? 0.34 : 1;
+    if (this.duckGain && this.context) {
+      this.duckGain.gain.setTargetAtTime(this.duckLevel, this.context.currentTime, 0.18);
+    }
   }
 
   toggle() {

@@ -76,3 +76,21 @@ test('analog input, reversal, diagonal speed, wall sliding and blocked gait', ()
   for(let i=0;i<60;i++) motion.advance(actor,world,1/60,1,0,0,true);
   assert.ok(actor.weight<.001);
 });
+
+test('a long quiet spell eases the character into a bored idle, and moving clears it', () => {
+  const actor = new Character(new Scene());
+  for (let i = 0; i < 70 * 60; i++) actor.update(1 / 60, 0);
+  assert.ok(actor.bored > .9, `expected bored pose, got ${actor.bored}`);
+  actor.update(1 / 60, .2);
+  assert.equal(actor.idleTime, 0);
+  for (let i = 0; i < 180; i++) actor.update(1 / 60, .2);
+  assert.ok(actor.bored < .05, `expected bored pose to relax, got ${actor.bored}`);
+});
+
+test('ambient layers accept player position and speed without disturbing motion', () => {
+  world.update(1 / 60, 3.5, { x: 30, z: -27, speed: 9 });
+  world.update(1 / 60, 4, { x: 0, z: 42, speed: 0 });
+  const actor = new Character(new Scene()), motion = new Motion();
+  for (let i = 0; i < 60; i++) motion.advance(actor, world, 1 / 60, 0, 1, 0, true);
+  assert.ok(Math.abs(motion.velocity.length() - RUN) < .001);
+});
