@@ -94,3 +94,44 @@ test('ambient layers accept player position and speed without disturbing motion'
   for (let i = 0; i < 60; i++) motion.advance(actor, world, 1 / 60, 0, 1, 0, true);
   assert.ok(Math.abs(motion.velocity.length() - RUN) < .001);
 });
+
+test('audio is silent on enable and plays only short, non-looping steps', async t => {
+  const { AudioManager } = await import('../src/audio.js');
+  const previous = globalThis.window;
+  t.after(() => { globalThis.window = previous; });
+  const played = [];
+  globalThis.window = { AudioContext: class {
+    sampleRate = 48000;
+    state = 'running';
+    async resume() {}
+    createBuffer(_, length) {
+      const data = new Float32Array(length);
+      return { getChannelData: () => data };
+    }
+    createGain() { return { gain: {}, connect() {} }; }
+    createBufferSource() {
+      return {
+        playbackRate: {}, connect: node => node,
+        start() { played.push(this); },
+        stop() { this.onended(); },
+      };
+    }
+  }};
+  const audio = new AudioManager();
+  audio.toggle();
+  audio.step('path', 0, 0);
+  assert.equal(played.length, 0);
+  for (const surface of ['path', 'water', 'grass']) {
+    audio.step(surface, .7, 1);
+    const source = played.at(-1);
+    const samples = source.buffer.getChannelData(0);
+    assert.ok(!source.loop && samples.length <= 48000 * .14);
+    assert.ok(samples.some(v => Math.abs(v) > .01));
+    assert.ok(Math.abs(samples.at(-1)) < .0001);
+    source.onended();
+    assert.equal(audio.active.size, 0);
+  }
+  audio.toggle();
+  audio.step('grass', 1, 0);
+  assert.equal(played.length, 3);
+});

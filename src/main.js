@@ -217,8 +217,7 @@ async function boot() {
     activeModal = id;
     $(`#${id}`).hidden = false;
     interactButton.hidden = true;
-    audio.duck(true);
-    audio.click();
+    audio.stop();
     const close = $(`#${id} .modal__close`) || $(`#${id} .primary-button`);
     close?.focus();
   }
@@ -228,10 +227,8 @@ async function boot() {
     if (!modal || modal.hidden) return;
     modal.hidden = true;
     if (activeModal === id) activeModal = null;
-    audio.duck(photoMode);
     clock.getDelta();
     lastRenderedAt = 0;
-    audio.click();
     if (lastFocus instanceof HTMLElement) lastFocus.focus({ preventScroll: true });
     if (completionPending && id !== 'complete-modal') {
       clearTimeout(completionTimer);
@@ -247,7 +244,7 @@ async function boot() {
     const enabled = audio.toggle();
     const button = $('#sound-toggle');
     button.setAttribute('aria-pressed', String(enabled));
-    button.setAttribute('aria-label', enabled ? 'Turn sound off' : 'Turn sound on');
+    button.setAttribute('aria-label', enabled ? 'Turn footsteps off' : 'Turn footsteps on');
   }
 
   function enterPhotoMode() {
@@ -260,8 +257,7 @@ async function boot() {
     $('#photo-exit').hidden = false;
     $('.photo-tools').hidden = false;
     $('#photo-status').textContent = '';
-    audio.duck(true);
-    audio.click();
+    audio.stop();
   }
 
   function closePhotoMode() {
@@ -270,7 +266,6 @@ async function boot() {
     document.body.classList.remove('photo-mode');
     $('#photo-exit').hidden = true;
     $('.photo-tools').hidden = true;
-    audio.duck(anyModalOpen());
   }
 
   function togglePhotoMode() {
@@ -296,7 +291,6 @@ async function boot() {
       flash.classList.remove('is-flashing');
       void flash.offsetWidth;
       flash.classList.add('is-flashing');
-      audio.chime();
       $('#photo-status').textContent = 'Postcard saved to your downloads';
     } catch (error) {
       console.error(error);
@@ -313,7 +307,6 @@ async function boot() {
     secret.group.visible = false;
     nearestSecret = null;
     interactButton.hidden = true;
-    audio.chime();
 
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(secrets.filter(item => item.found).map(item => item.id)));
@@ -372,7 +365,6 @@ async function boot() {
       if (!quality.setPreference(button.dataset.quality)) return;
       applyQuality(quality.settings);
       syncQualityUI();
-      audio.click();
     });
   }
   $('#welcome-dismiss')?.addEventListener('click', () => hideWelcomeHint());
@@ -393,7 +385,6 @@ async function boot() {
       resetArmed = true;
       button.textContent = 'Tap again to confirm reset';
       button.classList.add('is-confirming');
-      audio.click();
       clearTimeout(resetTimer);
       resetTimer = setTimeout(() => {
         resetArmed = false;
@@ -417,7 +408,6 @@ async function boot() {
     completionPending = false;
     updateCounter();
     renderJournal();
-    audio.click();
   });
 
   window.addEventListener('keydown', event => {
@@ -638,16 +628,13 @@ async function boot() {
       document.body.classList.add('exploring');
     }
     const stepped = motion.advance(character, world, dt, photoMode ? 0 : x, photoMode ? 0 : y, yaw, running);
-    if (motion.tookOff) audio.jump();
-    if (motion.landingImpact > 0) audio.land(motion.landingImpact);
     const speedFactor = THREE.MathUtils.clamp(motion.velocity.length() / RUN, 0, 1);
-    if (stepped && motion.grounded) {
+    if (stepped && motion.grounded && !photoMode) {
       const px = character.group.position.x, pz = character.group.position.z;
       const surface = Math.abs(pz + 8) < 4.51 && Math.abs(px) >= 5.32 ? 'water'
         : world.height(px, pz) > 0.1 ? 'path' : 'grass';
       audio.step(surface, speedFactor, Math.floor(character.phase / Math.PI) & 1);
     }
-    audio.setFootsteps(speedFactor, motion.grounded);
     if (motion.landingImpact > 1 && !reduceMotion) {
       landDip = Math.min(.16, motion.landingImpact * .022);
     }
@@ -796,7 +783,6 @@ async function boot() {
     // Modals freeze the scene behind them: no wasted GPU work while reading.
     if (activeModal) {
       clock.getDelta();
-      audio.update(elapsed);
       return;
     }
     const dt = Math.min(clock.getDelta(), 0.1);
@@ -813,8 +799,6 @@ async function boot() {
       world.update(dt, elapsed, { x: p.x, z: p.z, speed: motion.velocity.length() });
       updateSecrets(secrets, elapsed);
     }
-    if (loaded) audio.setEnvironment(character.group.position.x, character.group.position.z);
-    audio.update(elapsed);
 
     renderer.render(scene, camera);
     trackPerformance(now);
