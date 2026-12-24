@@ -28,7 +28,11 @@ export function createShadow(scene, actor) {
   ctx.lineCap=ctx.lineJoin='round';
   ctx.setTransform(32,0,0,32,32,48);
   return function updateShadow() {
-    shadow.position.set(origin.x+1,origin.y+.019,origin.z+.5);
+    const lift = actor.airHeight || 0;
+    shadow.position.set(origin.x + 1, origin.y - lift + .019, origin.z + .5);
+    const s = THREE.MathUtils.clamp(1 - lift * 0.32, 0.5, 1);
+    shadow.scale.set(s, s, s);
+    shadow.material.opacity = 0.46 * (0.4 + 0.6 * s);
     actor.group.updateMatrixWorld();
     ctx.clearRect(-1,-1.5,4,4);
     for(const {thigh,knee,arm,elbow} of actor.limbs) {

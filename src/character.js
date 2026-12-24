@@ -104,7 +104,7 @@ export class Character {
   face(direction,dt) {
     const angle = Math.atan2(direction.x,direction.z)-this.heading;
     const delta = Math.atan2(Math.sin(angle),Math.cos(angle));
-    this.heading += delta*(1-Math.exp(-44*dt));
+    this.heading += delta*(1-Math.exp(-16*dt));
     this.group.rotation.y = this.heading;
     this.bank = THREE.MathUtils.clamp(-delta*.2,-.22,.22);
   }
@@ -118,11 +118,17 @@ export class Character {
     this.idleTime = still && dt ? this.idleTime + dt : 0;
     this.bored = smooth(this.bored, this.idleTime > 60 ? 1 : 0, 2.5, dt);
     // Airborne pose blend and the takeoff/landing squash-and-stretch spring.
+    this.airHeight = air ? air.height : 0;
     const airborne = air && !air.grounded;
-    this.airBlend = smooth(this.airBlend, airborne ? 1 : 0, 16, dt);
+    this.airBlend = smooth(this.airBlend, airborne ? 1 : 0, 22, dt);
     if (!this.reducedMotion && air) {
-      if (air.tookOff) this.springV += 2.4;
-      if (air.landingImpact > 0) this.springV -= Math.min(air.landingImpact,7) * .85;
+      if (air.tookOff) {
+        this.spring = -0.2;
+        this.springV = 8.2;
+      }
+      if (air.landingImpact > 0) {
+        this.springV = -Math.min(air.landingImpact, 9) * 1.55;
+      }
     }
     if (dt) {
       const steps = Math.max(1,Math.ceil(dt/.016)), h = dt/steps;
@@ -135,37 +141,42 @@ export class Character {
     const squash = this.reducedMotion ? 0 : this.spring;
     this.group.scale.set(1-squash*.4, 1+squash, 1-squash*.4);
     this.weight = smooth(this.weight,Math.min(speed/3,1),27,dt);
-    this.sprint = smooth(this.sprint,THREE.MathUtils.smoothstep(speed,5.7,10.5),15,dt);
+    this.sprint = smooth(this.sprint,THREE.MathUtils.smoothstep(speed,6.4,11.4),18,dt);
     const w=this.weight, run=this.sprint, a=this.airBlend;
     const oldStep = Math.floor(this.phase/Math.PI);
     // Feet leave the ground without stepping: freeze the gait while airborne.
-    this.phase += distance * Math.PI / (1.3 + .79*run) * (1-a);
-    const swing = Math.cos(this.phase)*w*(1-a);
-    const lift = Math.sin(this.phase)*w*(1-a);
-    for(const {side,arm,elbow,thigh,knee} of this.limbs) {
-      const bend = Math.max(0,side*lift)*(.64+run*.72);
-      thigh.rotation.x = side*swing*(.63+.29*run)-bend*.46;
-      knee.rotation.x = bend+.05*w;
-      arm.rotation.x = -side*swing*(.55+run*.35)+run*.27;
-      elbow.rotation.x = -.13-w*.23-run*.74;
+    this.phase += distance * Math.PI / (1.02 + .48 * run) * (1 - a);
+    const swing = Math.cos(this.phase) * w * (1 - a);
+    const lift = Math.sin(this.phase) * w * (1 - a);
+    const rising = airborne && air.vy > 0.15 ? 1 : 0;
+    const falling = airborne && air.vy < -0.15 ? 1 : 0;
+    for (const { side, arm, elbow, thigh, knee } of this.limbs) {
+      const bend = Math.max(0, side * lift) * (.64 + run * .72);
+      thigh.rotation.x = side * swing * (.7 + .24 * run) - bend * .46;
+      knee.rotation.x = bend + .08 * w;
+      arm.rotation.x = -side * swing * (.62 + run * .28) + run * .2;
+      elbow.rotation.x = -.16 - w * .2 - run * .55;
       if (a > .001) {
-        // Lead leg reaches, trailing leg kicks back, arms fling out for balance.
-        thigh.rotation.x = THREE.MathUtils.lerp(thigh.rotation.x, side>0 ? -.78 : .4, a);
-        knee.rotation.x = THREE.MathUtils.lerp(knee.rotation.x, side>0 ? 1.05 : .55, a);
-        arm.rotation.x = THREE.MathUtils.lerp(arm.rotation.x, -side*.45, a);
-        arm.rotation.z = side*(.115 + a*.85);
-        elbow.rotation.x = THREE.MathUtils.lerp(elbow.rotation.x, -.45, a);
+        // Summer hop: both knees tuck on the way up, arms reach overhead,
+        // then the legs stretch to meet the ground.
+        const tuck = 0.55 + rising * 0.7;
+        thigh.rotation.x = THREE.MathUtils.lerp(thigh.rotation.x, -0.15 - rising * 0.55 + falling * 0.35, a);
+        knee.rotation.x = THREE.MathUtils.lerp(knee.rotation.x, tuck + falling * 0.15, a);
+        arm.rotation.x = THREE.MathUtils.lerp(arm.rotation.x, -1.15 * rising - 0.25 + falling * 0.35, a);
+        arm.rotation.z = side * (.08 + a * (0.55 + rising * 0.25));
+        elbow.rotation.x = THREE.MathUtils.lerp(elbow.rotation.x, -0.15 - rising * 0.35, a);
       } else {
-        arm.rotation.z = side*.115;
+        arm.rotation.z = side * .1;
       }
     }
-    this.hips.position.y = .76 + w*(.04+.055*run)*-Math.cos(this.phase*2) + a*.05;
-    this.body.position.y = .009*Math.sin(this.time*2.7)*(1-w)*(1-a);
-    this.body.rotation.x = w*.075+run*.21 + a*(air && air.vy > 0 ? -.07 : .13);
-    this.body.rotation.y = swing*.165;
-    this.body.rotation.z = smooth(this.body.rotation.z,this.bank+lift*.046,19,dt);
+    this.hips.position.y = .76 + w * (.075 + .07 * run) * -Math.cos(this.phase * 2) + a * (rising ? .12 : .02);
+    this.body.position.y = .012 * Math.sin(this.time * 2.4) * (1 - w) * (1 - a);
+    this.body.rotation.x = w * .05 + run * .12 + a * (rising ? -.28 : falling ? .22 : .04);
+    this.body.rotation.y = swing * .14;
+    this.body.rotation.z = smooth(this.body.rotation.z, this.bank + lift * .05, 16, dt);
     this.bank *= Math.exp(-dt*16);
-    this.head.rotation.x = -.7*this.body.rotation.x+.025*lift;
+    this.head.position.y = .89 + (this.reducedMotion ? 0 : this.spring * .12 + (airborne ? air.vy * -.012 : 0));
+    this.head.rotation.x = -.55 * this.body.rotation.x + .025 * lift + (airborne ? air.vy * -.015 : 0);
     this.head.rotation.y = -.72*this.body.rotation.y+.11*Math.sin(this.time*1.4)*(1-w);
     if (this.bored > .001 && !a) {
       const b = this.bored * (1-w);
@@ -181,8 +192,10 @@ export class Character {
     } else {
       this.body.position.x = 0;
     }
+    const stepped = Math.floor(this.phase/Math.PI)!==oldStep;
+    if (stepped && !airborne && w > .2 && !this.reducedMotion) this.springV -= 1.15;
     if (!dt || w>.001 || this.shadowHeight !== this.group.position.y) this.updateShadow();
     this.shadowHeight = this.group.position.y;
-    return Math.floor(this.phase/Math.PI)!==oldStep;
+    return stepped;
   }
 }
