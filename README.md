@@ -36,14 +36,14 @@ The pixel ratio is constrained by device density. Slow frames reduce the resolut
 
 - **WASD / arrow keys:** walk
 - **Shift:** run
-- **Space:** hop (tap for a small hop, hold to jump higher)
+- **Space:** jump (tap for a short hop, hold to spring higher)
 - **Drag:** orbit the camera
 - **Mouse wheel / two-finger pinch:** zoom
 - **E:** interact with a nearby secret
 - **H:** toggle photo mode
 - **P:** capture a PNG postcard while in photo mode
 - **Escape:** close a panel or leave photo mode
-- **Touch:** left joystick to walk, hold RUN to run, tap HOP to jump, drag the right side to look
+- **Touch:** left joystick to walk, hold RUN to run, tap JUMP to jump, drag the right side to look
 - **Gamepad:** left stick walks, A hops, right stick looks, RB or RT runs
 
 Discoveries are saved locally in your browser. Use the secret journal to reset them; resetting requires a second confirmation tap. Ambient movement honors `prefers-reduced-motion`, dialogs have keyboard focus trapping, and rendering pauses when the tab is hidden.
@@ -52,9 +52,9 @@ Discoveries are saved locally in your browser. Use the secret journal to reset t
 
 - Static surfaces are grouped into spatial batches. Vertex colors hold the diffuse lighting. A single overhead projection bakes shadows onto the ground at load time or when the quality tier changes.
 - Each character joint uses a rigid mesh. A small canvas projects the skeleton onto the ground as the character moves. The fixed lighting trades dynamic scenery shadows for lower frame cost.
-- Motion uses exponential acceleration and braking, with short collision steps. Walking tops out at 6.15 units per second, running at 10.5. Actual distance traveled drives stride phase. Jumping adds gravity, coyote time, input buffering and tap-versus-hold height on top of the same heightfield; steering is damped slightly while airborne so hops keep their momentum.
-- The game is silent: there are no audio files, music, ambience, or sound effects.
-- The follow camera checks nearby obstacles before placing the camera. When the available space drops below 1.05 units, the character hides for a close view. On load it settles in from a little higher and further back, breathes with a slight hand-held sway, and eases back behind the character after a quiet spell away from manual orbiting.
+- Motion uses exponential acceleration and braking, with short collision steps. Walking tops out at 6.85 units per second, running at 11.6. Actual distance traveled drives stride phase. Jumping adds a snappier rise, heavier fall, coyote time, input buffering and tap-versus-hold height. The camera stays mostly on the ground so the hop reads. The contact shadow stays on the ground and shrinks in the air.
+- Sound is synthesized in the browser: cicadas, wind, birds, a quiet kalimba, footsteps, a jump pop and a landing thud. There are no audio files. The speaker button mutes it, and the choice is saved locally.
+- The street appears before the ground-shadow pass, and the opening camera settle is under a second. The follow camera still checks nearby obstacles before placing itself. When the available space drops below 1.05 units, the character hides for a close view, then eases back behind them after a quiet spell away from manual orbiting.
 - After a minute of standing still, the character falls into a bored look-around with a toe tap until you move again.
 - Grass animation runs in a vertex shader, with blades bending away from the character as they pass. The flock of birds is one instanced draw with shader-driven wing flaps; pond glints, leaves and ripples use instancing. Reduced motion pauses ambient animation, camera sway and the opening reveal, and disables the sprint camera pullback.
 - PNG postcards are rendered on the device. No image data leaves the browser.

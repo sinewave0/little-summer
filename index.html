@@ -30,6 +30,9 @@
       </header>
 
       <nav class="top-actions hud" aria-label="Game controls">
+        <button id="sound-toggle" class="icon-button" type="button" aria-pressed="true" aria-label="Mute afternoon sounds" title="Sound">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h3.2L12 18.2V5.8L7.2 10H4Z" /><path d="M15.2 9.2a3.6 3.6 0 0 1 0 5.6" /><path d="M17.4 7a6.4 6.4 0 0 1 0 10" /><path class="icon-slash" d="M5 19 19 5" /></svg>
+        </button>
         <button id="photo-toggle" class="icon-button" type="button" aria-label="Enter photo mode" title="Photo mode (H)">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h4l1.5-2h5L16 7h4v12H4V7Z" /><circle cx="12" cy="13" r="3.5" /></svg>
         </button>
@@ -46,7 +49,7 @@
         <div class="key-cluster" aria-hidden="true">
           <span class="key key--w">W</span><span class="key">A</span><span class="key">S</span><span class="key">D</span>
         </div>
-        <p><strong>Wander around</strong><span>Drag to look · Scroll to zoom · Shift to run · Space to hop</span></p>
+        <p><strong>Wander around</strong><span>Space to jump · Shift to run · Drag to look</span></p>
       </section>
 
       <button id="interact" class="interact hud" type="button" hidden>
@@ -69,7 +72,7 @@
         <span class="joystick__ring"></span><span id="joystick-knob" class="joystick__knob"></span>
       </div>
       <button id="mobile-run" class="mobile-run hud" type="button" aria-label="Hold to run">RUN</button>
-      <button id="mobile-jump" class="mobile-jump hud" type="button" aria-label="Jump">HOP</button>
+      <button id="mobile-jump" class="mobile-jump hud" type="button" aria-label="Jump">JUMP</button>
       <p class="touch-look hud">Drag the right side to look around</p>
 
       <button id="photo-exit" class="photo-exit" type="button" hidden>Exit photo mode <kbd>H</kbd></button>
@@ -88,10 +91,10 @@
           <h2 id="info-title">Little Summer</h2>
           <p class="modal__lead">Follow the paper lanterns through Natsumachi. Five small discoveries are tucked between the shrine road, the old trees and the pond.</p>
           <div class="instructions">
-            <div><span class="instruction-icon">WASD</span><p><strong>Take a walk</strong><small>Arrow keys work too. Hold Shift to run.</small></p></div>
+            <div><span class="instruction-icon">WASD</span><p><strong>Take a walk</strong><small>Arrow keys work too. Hold Shift to run. A steps left, D steps right.</small></p></div>
             <div><span class="instruction-icon">↔</span><p><strong>Look around</strong><small>Drag the world and scroll to zoom.</small></p></div>
             <div><span class="instruction-icon">E</span><p><strong>Make a discovery</strong><small>Interact when something catches your eye.</small></p></div>
-            <div><span class="instruction-icon">␣</span><p><strong>Hop</strong><small>Tap Space for a little hop, hold it to jump higher.</small></p></div>
+            <div><span class="instruction-icon">␣</span><p><strong>Jump</strong><small>Tap Space for a short hop. Hold it and you spring higher.</small></p></div>
           </div>
           <div class="quality-picker">
             <div class="quality-picker__copy">
@@ -105,7 +108,7 @@
               <button type="button" data-quality="high">High</button>
             </div>
           </div>
-          <p class="modal__note">On touch screens, use the left joystick to walk and drag the right side to look around. On a gamepad, the left stick walks, A hops, the right stick looks, and RB or RT runs.</p>
+          <p class="modal__note">On a phone, use the left stick to walk, JUMP to hop, and drag the right side to look. A gamepad walks with the left stick, jumps with A, looks with the right stick, and runs with RB or RT. The speaker button mutes the afternoon.</p>
         </section>
       </div>
 

@@ -1,37 +1,79 @@
 import { Motion, RUN } from './motion.js';
 import { bakeShadows, sunPosition } from './light.js';
-import '@fontsource/dm-sans/latin-400.css';
-import '@fontsource/dm-sans/latin-500.css';
-import '@fontsource/dm-sans/latin-600.css';
-import '@fontsource/dm-sans/latin-700.css';
-import '@fontsource/dm-serif-display/latin-400.css';
-import './style.css';
 import * as THREE from 'three';
 import { createWorld } from './world.js';
 import { Character } from './character.js';
 import { createSecrets, updateSecrets } from './secrets.js';
 import { QualityManager, QUALITY_PRESETS } from './quality.js';
+import { createAudio } from './audio.js';
+import { createDust } from './dust.js';
+import './style.css';
 
 const $ = selector => document.querySelector(selector);
-const canvas = $('#world');
-const loading = $('#loading');
-const loadingBar = $('#loading-bar');
-const loadingLabel = $('#loading-label');
-const interactButton = $('#interact');
-const toast = $('#toast');
 const STORAGE_KEY = 'little-summer.discoveries.v1';
 const HINT_KEY = 'little-summer.hint.v1';
 const nextPaint = () => new Promise(resolve => requestAnimationFrame(resolve));
 const angleDelta = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
 const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
-const INTRO_DURATION = 5.5;
+const INTRO_DURATION = 0.85;
 
-function loadingProgress(percent, label) {
-  loadingBar.style.width = `${percent}%`;
-  loadingLabel.textContent = label;
-}
+export function boot() {
+  const canvas = $('#world');
+  const loading = $('#loading');
+  const loadingBar = $('#loading-bar');
+  const loadingLabel = $('#loading-label');
+  const interactButton = $('#interact');
+  const toast = $('#toast');
+  if (!canvas || !loading || !loadingBar || !loadingLabel) return () => {};
 
-async function boot() {
+  function loadingProgress(percent, label) {
+    loadingBar.style.width = `${percent}%`;
+    loadingLabel.textContent = label;
+  }
+
+  let disposed = false;
+  const ac = new AbortController();
+  const signal = ac.signal;
+  const pending = new Set();
+  const state = { raf: 0, renderer: null, audio: null, dust: null };
+  const later = (fn, ms) => {
+    const id = setTimeout(() => {
+      pending.delete(id);
+      if (!disposed) fn();
+    }, ms);
+    pending.add(id);
+    return id;
+  };
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    ac.abort();
+    cancelAnimationFrame(state.raf);
+    for (const id of pending) clearTimeout(id);
+    pending.clear();
+    state.audio?.dispose();
+    state.dust?.dispose();
+    try { state.renderer?.dispose(); } catch { /* context may already be gone */ }
+    try { state.renderer?.forceContextLoss?.(); } catch { /* ignore */ }
+    state.renderer = null;
+    if (window.__controlsTest) delete window.__controlsTest;
+    window.__summerReady = false;
+  };
+
+  start().catch(error => {
+    if (disposed) return;
+    console.error(error);
+    const loadingLabel = document.querySelector('#loading-label');
+    const loadingBar = document.querySelector('#loading-bar');
+    if (loadingLabel) loadingLabel.textContent = 'This little world needs a WebGL-enabled browser. Please try a current version of Chrome, Edge, Firefox, or Safari.';
+    if (loadingBar) {
+      loadingBar.style.width = '100%';
+      loadingBar.style.background = '#b96955';
+    }
+  });
+  return dispose;
+
+  async function start() {
   const quality = new QualityManager();
   let settings = quality.settings;
   let frameInterval = 1000 / settings.maxFps;
@@ -39,8 +81,15 @@ async function boot() {
 
   loadingProgress(8, 'Gathering the sunshine…');
   await nextPaint();
+  if (disposed) return;
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: settings.antialias, powerPreference: 'high-performance' });
+  state.renderer = renderer;
+  if (disposed) {
+    try { renderer.dispose(); renderer.forceContextLoss?.(); } catch { /* ignore */ }
+    state.renderer = null;
+    return;
+  }
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   renderer.setPixelRatio(pixelRatio);
   renderer.setSize(window.innerWidth, window.innerHeight, false);
@@ -63,13 +112,18 @@ async function boot() {
 
   loadingProgress(28, 'Planting trees along the road…');
   await nextPaint();
+  if (disposed) return;
   const world = createWorld(scene);
-  bakeShadows(renderer,world,settings.shadowMapSize);
+  const audio = createAudio();
+  state.audio = audio;
+  const dust = createDust(scene);
+  state.dust = dust;
   canvas.dataset.originalMeshes = String(world.stats.originalCount);
   canvas.dataset.mergedMeshes = String(world.stats.mergedCount);
 
   loadingProgress(67, 'Opening the windows…');
   await nextPaint();
+  if (disposed) return;
   const character = new Character(scene);
   character.reducedMotion = reduceMotion;
   const secrets = createSecrets(scene);
@@ -302,6 +356,7 @@ async function boot() {
     } catch { /* The game still works without persistence. */ }
 
     const count = updateCounter();
+    audio.chime();
     $('#toast-number').textContent = String(secret.index + 1).padStart(2, '0');
     $('#toast-title').textContent = secret.title;
     $('#toast-copy').textContent = secret.copy;
@@ -359,6 +414,21 @@ async function boot() {
   $('#welcome-dismiss')?.addEventListener('click', () => hideWelcomeHint());
 
   $('#photo-toggle').addEventListener('click', togglePhotoMode);
+  const soundButton = $('#sound-toggle');
+  const syncSound = () => {
+    if (!soundButton) return;
+    const muted = audio.muted;
+    soundButton.classList.toggle('is-muted', muted);
+    soundButton.setAttribute('aria-pressed', String(!muted));
+    soundButton.setAttribute('aria-label', muted ? 'Unmute afternoon sounds' : 'Mute afternoon sounds');
+  };
+  syncSound();
+  soundButton?.addEventListener('click', () => {
+    audio.unlock();
+    const muted = audio.toggle();
+    syncSound();
+    if (!muted) audio.ui();
+  }, { signal });
   $('#photo-exit').addEventListener('click', closePhotoMode);
   $('#photo-capture').addEventListener('click', capturePostcard);
   $('#info-open').addEventListener('click', () => openModal('info-modal'));
@@ -399,6 +469,7 @@ async function boot() {
   });
 
   window.addEventListener('keydown', event => {
+    audio.unlock();
     if (event.code === 'Tab') {
       const modal = activeModal ? $(`#${activeModal}`) : null;
       if (!modal) return;
@@ -428,11 +499,11 @@ async function boot() {
     if (event.code === 'KeyE' && !event.repeat) collectNearest();
     if (event.code === 'Space' && !event.repeat && !photoMode) motion.pressJump();
     keys.add(event.code);
-  });
+  }, { signal });
   window.addEventListener('keyup', event => {
     if (event.code === 'Space') motion.releaseJump();
     keys.delete(event.code);
-  });
+  }, { signal });
   window.addEventListener('blur', () => {
     keys.clear();
     endMobileRun();
@@ -440,9 +511,10 @@ async function boot() {
     motion.reset();
     pointers.clear();
     dragging = false;
-  });
+  }, { signal });
 
   canvas.addEventListener('pointerdown', event => {
+    audio.unlock();
     if (!loaded || anyModalOpen() || (event.pointerType === 'mouse' && event.button !== 0)) return;
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (pointers.size === 2) {
@@ -516,6 +588,7 @@ async function boot() {
     joystickKnob.style.transform = `translate(calc(-50% + ${x}px), calc(-50% + ${y}px))`;
   }
   joystickElement.addEventListener('pointerdown', event => {
+    audio.unlock();
     event.preventDefault();
     event.stopPropagation();
     joystickPointer = event.pointerId;
@@ -572,7 +645,7 @@ async function boot() {
     adaptive.dpr = Math.min(adaptive.dpr, adaptive.maxDpr);
     if (renderer.getPixelRatio() !== adaptive.dpr) renderer.setPixelRatio(adaptive.dpr);
     renderer.setSize(window.innerWidth, window.innerHeight, false);
-  });
+  }, { signal });
 
   function pollGamepad(dt) {
     let pad = null;
@@ -614,9 +687,22 @@ async function boot() {
       hideWelcomeHint();
       document.body.classList.add('exploring');
     }
-    motion.advance(character, world, dt, photoMode ? 0 : x, photoMode ? 0 : y, yaw, running);
-    if (motion.landingImpact > 1 && !reduceMotion) {
-      landDip = Math.min(.16, motion.landingImpact * .022);
+    const stepped = motion.advance(character, world, dt, photoMode ? 0 : x, photoMode ? 0 : y, yaw, running);
+    const feetY = character.group.position.y - motion.yOff;
+    if (motion.tookOff) {
+      audio.jump();
+      if (!reduceMotion) {
+        landDip = -0.11;
+        dust.burst(character.group.position.x, feetY, character.group.position.z, 0.75);
+      }
+    } else if (motion.landingImpact > 0.6) {
+      audio.land(motion.landingImpact);
+      if (!reduceMotion) {
+        landDip = Math.min(.24, motion.landingImpact * .042);
+        dust.burst(character.group.position.x, feetY, character.group.position.z, Math.min(1.4, motion.landingImpact / 5));
+      }
+    } else if (stepped && motion.grounded && motion.velocity.length() > 1.1) {
+      audio.step(motion.velocity.length());
     }
   }
 
@@ -642,21 +728,23 @@ async function boot() {
     // Look slightly ahead of the run and dip a touch on landing.
     const lead = reduceMotion ? 0 : .12;
     landDip = THREE.MathUtils.damp(landDip, 0, 9, dt);
-    desiredTarget.set(p.x + motion.velocity.x * lead, p.y + 1.66 - landDip, p.z + motion.velocity.z * lead);
-    cameraTarget.lerp(desiredTarget,snap ? 1 : 1-Math.exp(-dt*26));
+    const groundY = p.y - motion.yOff;
+    const lookY = groundY + 1.66 + motion.yOff * 0.22 - landDip;
+    desiredTarget.set(p.x + motion.velocity.x * lead, lookY, p.z + motion.velocity.z * lead);
+    cameraTarget.lerp(desiredTarget,snap ? 1 : 1-Math.exp(-dt*38));
     // Slow organic sway so the frame breathes like a hand-held camera.
     let swayYaw = 0, swayPitch = 0;
     if (!reduceMotion && loaded && !photoMode && dt > 0) {
       cameraSway += dt;
       const amp = 1 + character.sprint * .9;
-      swayYaw = (Math.sin(cameraSway * .55 + 1.2) * .0055 + Math.sin(cameraSway * 1.31 + 4.1) * .0025) * amp;
-      swayPitch = (Math.sin(cameraSway * .47 + .3) * .0035 + Math.sin(cameraSway * .9 + 2.2) * .0015) * amp;
+      swayYaw = (Math.sin(cameraSway * .55 + 1.2) * .003 + Math.sin(cameraSway * 1.31 + 4.1) * .0014) * amp;
+      swayPitch = (Math.sin(cameraSway * .47 + .3) * .002 + Math.sin(cameraSway * .9 + 2.2) * .0008) * amp;
     }
     // Opening reveal: the view settles in from a little higher and further back.
     const introT = introActive ? THREE.MathUtils.clamp(introTime / INTRO_DURATION, 0, 1) : 1;
     const introEase = introActive ? easeOutCubic(introT) : 1;
-    const introZoom = (1 - introEase) * 10;
-    const introLift = (1 - introEase) * .16;
+    const introZoom = (1 - introEase) * 3.2;
+    const introLift = (1 - introEase) * .06;
     const camYaw = yaw + swayYaw;
     const camPitch = THREE.MathUtils.clamp(pitch + swayPitch + introLift, 0.06, 0.92);
     desiredCamera.set(Math.sin(camYaw)*Math.cos(camPitch),Math.sin(camPitch),Math.cos(camYaw)*Math.cos(camPitch));
@@ -696,16 +784,31 @@ async function boot() {
   syncQualityUI();
   updateCamera(0, true);
   updateNearestSecret();
+  if (disposed) return;
 
-  loadingProgress(92, 'Warming up the afternoon light…');
-  await nextPaint();
-  try { await renderer.compileAsync(scene, camera); } catch { /* Compilation is an optimization; the first render also works. */ }
   loadingProgress(100, 'Your afternoon is ready.');
   renderer.render(scene, camera);
   canvas.dataset.drawCalls = String(renderer.info.render.calls);
   canvas.dataset.triangles = String(renderer.info.render.triangles);
   canvas.dataset.tier = settings.tier;
   canvas.dataset.pixelRatio = adaptive.dpr.toFixed(2);
+
+  window.__controlsTest = {
+    getYaw: () => character.heading,
+    getCameraYaw: () => yaw,
+    getSpeed: () => motion.velocity.length(),
+    getPos: () => {
+      const p = character.group.position;
+      return { x: p.x, y: p.y, z: p.z, air: motion.yOff };
+    },
+    setKeys(codes) {
+      keys.clear();
+      for (const code of codes || []) keys.add(code);
+    },
+    jump() { motion.pressJump(); },
+    releaseJump() { motion.releaseJump(); },
+  };
+  window.__summerReady = true;
 
   // Adaptive resolution: step the pixel ratio down when frames run long, and creep
   // back up only after a long stretch of steady frames. Any downgrade after an
@@ -756,11 +859,11 @@ async function boot() {
   }
 
   function animate(now) {
-    requestAnimationFrame(animate);
+    if (disposed) return;
+    state.raf = requestAnimationFrame(animate);
     if (document.hidden) return;
     if (now < nextFrameAt - 0.5) return;
     nextFrameAt = Math.max(nextFrameAt + frameInterval, now + frameInterval * .5);
-    // Modals freeze the scene behind them: no wasted GPU work while reading.
     if (activeModal) {
       clock.getDelta();
       return;
@@ -778,12 +881,13 @@ async function boot() {
       const p = character.group.position;
       world.update(dt, elapsed, { x: p.x, z: p.z, speed: motion.velocity.length() });
       updateSecrets(secrets, elapsed);
+      dust.update(dt);
     }
 
     renderer.render(scene, camera);
     trackPerformance(now);
   }
-  animate(performance.now());
+  state.raf = requestAnimationFrame(animate);
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
@@ -791,36 +895,41 @@ async function boot() {
       endMobileRun();
       clock.getDelta();
     } else {
+      if (audio) audio.unlock();
       clock.getDelta();
       nextFrameAt = 0;
       lastRenderedAt = 0;
       adaptive.frames = adaptive.slow = adaptive.fast = 0;
     }
-  });
+  }, { signal });
   canvas.addEventListener('webglcontextlost', event => {
+    if (disposed) return;
     event.preventDefault();
     loaded = false;
     loading.hidden = false;
     loading.classList.remove('is-done');
     loadingLabel.textContent = 'The view went away for a moment. Restoring your afternoon…';
-  });
-  canvas.addEventListener('webglcontextrestored', () => window.location.reload());
+  }, { signal });
+  canvas.addEventListener('webglcontextrestored', () => {
+    if (!disposed) window.location.reload();
+  }, { signal });
 
   loaded = true;
   introTime = 0;
   introActive = !reduceMotion;
   if (introActive) {
     document.body.classList.add('is-intro');
-    setTimeout(() => document.body.classList.remove('is-intro'), 1000);
+    later(() => document.body.classList.remove('is-intro'), 520);
   }
   loading.classList.add('is-done');
-  setTimeout(() => { loading.hidden = true; }, 700);
-  setTimeout(maybeShowWelcomeHint, 5500);
+  later(() => { loading.hidden = true; }, 260);
+  later(maybeShowWelcomeHint, 900);
+  later(() => {
+    if (disposed) return;
+    bakeShadows(renderer, world, settings.shadowMapSize);
+    renderer.compileAsync(scene, camera).catch(() => {});
+  }, 40);
+}
 }
 
-boot().catch(error => {
-  console.error(error);
-  loadingLabel.textContent = 'This little world needs a WebGL-enabled browser. Please try a current version of Chrome, Edge, Firefox, or Safari.';
-  loadingBar.style.width = '100%';
-  loadingBar.style.background = '#b96955';
-});
+boot();
